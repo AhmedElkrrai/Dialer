@@ -220,13 +220,13 @@ private fun MoonOrb(lit: Boolean) {
 }
 
 @Composable
-private fun QuietSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun QuietSwitch(checked: Boolean, color: Color = Violet, onChange: (Boolean) -> Unit) {
     Switch(
         checked = checked,
         onCheckedChange = onChange,
         colors = SwitchDefaults.colors(
             checkedThumbColor = Color.White,
-            checkedTrackColor = Violet,
+            checkedTrackColor = color,
             uncheckedThumbColor = Dim,
             uncheckedTrackColor = Glass,
         ),
@@ -256,6 +256,6 @@ private fun Option(title: String, detail: String, checked: Boolean, onChange: (B
             Text(title, fontWeight = FontWeight.Bold)
             Text(detail, color = Dim, fontSize = 12.sp)
         }
-        QuietSwitch(checked, onChange)
+        QuietSwitch(checked, onChange = onChange)
     }
 }

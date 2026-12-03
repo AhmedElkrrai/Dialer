@@ -43,16 +43,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.elkrrai.dialer.data.Avatars
+import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.CallHistory
 import com.elkrrai.dialer.data.CallStats
 import com.elkrrai.dialer.data.ContactBook
 import com.elkrrai.dialer.data.HistoryCall
+import com.elkrrai.dialer.data.Note
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 /** [days] counts back from now. Null means everything. */
 enum class Period(val label: String, val days: Int?) {
@@ -77,9 +80,13 @@ fun rememberHistory(numbers: List<String>): List<HistoryCall>? {
     return calls
 }
 
+/** The log's time of a call and the one saved with its note may differ by a little. */
+private const val NOTE_MATCH_MS = 2 * 60 * 1000L
+
 /**
  * The totals, chart and call list, as items of a lazy list because the list can get long.
- * [detailed] adds the facts and the monthly chart.
+ * [detailed] adds the facts and the monthly chart. Each note sits under its call; [onNote]
+ * opens one to write or change it.
  */
 fun LazyListScope.historyItems(
     calls: List<HistoryCall>?,
@@ -87,11 +94,27 @@ fun LazyListScope.historyItems(
     onPeriod: (Period) -> Unit,
     detailed: Boolean,
     showNumber: Boolean,
+    notes: List<Note>,
+    onNote: (numberKey: String, callDate: Long, text: String) -> Unit,
 ) {
     if (calls == null) return
     val since = period.days?.let { System.currentTimeMillis() - it * DateUtils.DAY_IN_MILLIS } ?: 0L
     val shown = calls.filter { it.date >= since }
     val stats = CallStats.of(shown)
+
+    val noteOf = HashMap<HistoryCall, Note>()
+    // Notes whose call isn't in the list, so none is ever out of reach.
+    val loose = mutableListOf<Note>()
+    if (notes.isNotEmpty()) {
+        val byKey = calls.groupBy { ContactBook.numberKey(it.number) }
+        fun nearest(note: Note) = byKey[note.numberKey]?.minByOrNull { abs(it.date - note.callDate) }
+        // Closest first, so one added soon after a call can't take the place of that call's own.
+        notes.sortedBy { note -> nearest(note)?.let { abs(it.date - note.callDate) } ?: Long.MAX_VALUE }.forEach { note ->
+            val call = nearest(note)?.takeIf { abs(it.date - note.callDate) <= NOTE_MATCH_MS && it !in noteOf }
+            if (call != null) noteOf[call] = note else if (note.callDate >= since) loose += note
+        }
+        loose.sortByDescending { it.callDate }
+    }
 
     item(key = "period") {
         Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -112,6 +135,12 @@ fun LazyListScope.historyItems(
     if (detailed) {
         // The chart ignores the filter: it always shows the last six months.
         item(key = "chart") { MonthChart(calls) }
+    }
+    items(loose) { note ->
+        val day = SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(note.callDate))
+        NoteCard("Note · $day", note.text, Modifier.padding(top = 10.dp)) {
+            onNote(note.numberKey, note.callDate, note.text)
+        }
     }
     if (shown.isEmpty()) {
         item(key = "none") {
@@ -141,7 +170,19 @@ fun LazyListScope.historyItems(
                 modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 4.dp),
             )
         }
-        items(dayCalls) { HistoryLine(it, showNumber) }
+        items(dayCalls) { call ->
+            val note = noteOf[call]
+            val edit = {
+                if (note != null) onNote(note.numberKey, note.callDate, note.text)
+                else onNote(ContactBook.numberKey(call.number), call.date, "")
+            }
+            Column {
+                HistoryLine(call, showNumber, onClick = edit)
+                if (note != null) {
+                    NoteCard("Note", note.text, Modifier.padding(start = 50.dp, end = 4.dp, bottom = 6.dp), onClick = edit)
+                }
+            }
+        }
     }
 }
 
@@ -158,6 +199,8 @@ fun NumberPage(
     val book = rememberContactBook(refreshKey)
     var period by rememberSaveable { mutableStateOf(Period.ALL) }
     val calls = rememberHistory(listOf(number))
+    val notes = rememberNotes(listOf(number))
+    var draft by rememberSaveable(stateSaver = NoteDraftSaver) { mutableStateOf<NoteDraft?>(null) }
 
     // Once the number is saved, the contact's own page takes over.
     val saved = (book as? BookState.Loaded)?.let {
@@ -184,7 +227,16 @@ fun NumberPage(
                 }, Modifier.weight(1.5f))
             }
         }
-        historyItems(calls, period, { period = it }, detailed = false, showNumber = false)
+        historyItems(
+            calls, period, { period = it }, detailed = false, showNumber = false,
+            notes = notes,
+            onNote = { key, date, text ->
+                draft = NoteDraft(key, date, noteTitle(context, number, date), text, existed = text.isNotEmpty())
+            },
+        )
+    }
+    draft?.let { open ->
+        NoteSheet(open, onChange = { draft = open.copy(text = it) }, onClose = { draft = null })
     }
 }
 
@@ -323,9 +375,11 @@ private fun MonthChart(calls: List<HistoryCall>) {
 }
 
 @Composable
-private fun HistoryLine(call: HistoryCall, showNumber: Boolean) {
+private fun HistoryLine(call: HistoryCall, showNumber: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
+    val rejected by Blocking.log.collectAsState()
     val (label, color) = when {
+        !call.outgoing && Blocking.wasRejected(rejected, call.number, call.date) -> "Blocked" to Red
         call.outgoing && call.durationSec == 0L -> "No answer" to Cyan
         call.outgoing -> "Outgoing" to Cyan
         call.incoming -> "Incoming" to Green
@@ -337,7 +391,16 @@ private fun HistoryLine(call: HistoryCall, showNumber: Boolean) {
     val pattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
     val time = SimpleDateFormat(pattern, Locale.US).format(Date(call.date))
 
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // A hidden number has nothing a note could be saved under.
+    val canNote = ContactBook.numberKey(call.number).isNotEmpty()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = canNote, onClickLabel = "Note", onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(
             Modifier.size(32.dp).clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = 0.15f)),
             contentAlignment = Alignment.Center,

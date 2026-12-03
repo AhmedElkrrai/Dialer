@@ -14,6 +14,10 @@ object Icons {
     val Outgoing = icon("M7 17L17 7M9 7h8v8")
     val Incoming = icon("M17 7L7 17M15 17H7V9")
     val Message = icon("M4 5h16v11H9l-5 4z")
+    val WhatsApp = icon(
+        "M3.5 20.5l1.2-4.3a8.5 8.5 0 1 1 3.1 3.1z" +
+            "M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.5-2.2-1.1-.9 1c-1.3-.5-2.3-1.5-2.8-2.8l1-.9-1.1-2.2z"
+    )
     val User = icon("M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21c1-5 15-5 16 0")
     val Search = icon("M4.5 11a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M16 16l4.5 4.5")
     val Plus = icon("M12 5v14M5 12h14")
@@ -23,6 +27,7 @@ object Icons {
     val Trash = icon("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
     val Back = icon("M15 5l-7 7 7 7")
     val Close = icon("M6 6l12 12M18 6L6 18")
+    val Ban = icon("M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0M6 6l12 12")
     val Check = icon("M4 12.5l5 5L20 6.5")
     val MicOff = icon("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM6 11a6 6 0 0 0 12 0M12 17v4M4 4l16 16")
     val Speaker = icon("M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11")

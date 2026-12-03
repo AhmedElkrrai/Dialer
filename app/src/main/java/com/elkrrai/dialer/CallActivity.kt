@@ -48,6 +48,15 @@ class CallActivity : ComponentActivity() {
                     }
                 }
 
+                // All of a saved caller's numbers, so a note from any of them shows.
+                val numbers by produceState(emptyList<String>(), call?.number, contact?.id) {
+                    val dialled = listOfNotNull(call?.number)
+                    value = dialled
+                    val id = contact?.id ?: return@produceState
+                    val book = ContactBook.cached ?: ContactBook.load(this@CallActivity)
+                    value = dialled + book?.firstOrNull { it.id == id }?.numbers?.map { it.number }.orEmpty()
+                }
+
                 val categories by Categories.list.collectAsState()
                 val groups by produceState(emptySet<String>(), contact?.id) {
                     value = contact?.id?.let { Categories.memberships(this@CallActivity)[it] }.orEmpty()
@@ -71,6 +80,7 @@ class CallActivity : ComponentActivity() {
                 CallScreen(
                     state, contact,
                     category = categories.firstOrNull { it.holds(groups) },
+                    numbers = numbers,
                     waitingName = waitingName,
                     heldName = heldName,
                     onCallAgain = { Phone.place(this, it) },

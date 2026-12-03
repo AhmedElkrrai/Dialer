@@ -327,7 +327,7 @@ private fun ContactRow(
                         Action("Info", Icons.User, onInfo, Modifier.weight(1f))
                     }
                 } else {
-                    contact.numbers.forEach { NumberLine(it, onCall) }
+                    contact.numbers.forEach { NumberLine(it, onCall = onCall) }
                     Action("Info", Icons.User, onInfo, Modifier.fillMaxWidth().padding(top = 8.dp))
                 }
             }
@@ -337,7 +337,7 @@ private fun ContactRow(
 
 /** A number with its own call and text buttons. */
 @Composable
-fun NumberLine(phone: PhoneNumber, onCall: (String) -> Unit) {
+fun NumberLine(phone: PhoneNumber, whatsApp: Boolean = false, onCall: (String) -> Unit) {
     val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -351,6 +351,7 @@ fun NumberLine(phone: PhoneNumber, onCall: (String) -> Unit) {
                 color = Dim, fontSize = 12.sp,
             )
         }
+        if (whatsApp) WhatsAppSquare(phone.number)
         IconSquare(Icons.Message, "Text ${phone.number}") { sendText(context, phone.number) }
         IconSquare(Icons.Phone, "Call ${phone.number}", selected = true) { onCall(phone.number) }
     }

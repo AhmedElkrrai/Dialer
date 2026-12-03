@@ -52,6 +52,11 @@ These are the design mockups the app was built from, not screenshots. Names and 
 - Per contact or number: total calls, time talked, outgoing, incoming and missed, longest and average call, and calls per month.
 - Dialer keeps its own history, so it isn't limited to what the phone's call log still holds.
 
+**Call notes**
+
+- Add a note during or after a call, from the history, or any time from the contact's page, which shows the latest three.
+- The last note shows when that number calls again, or when you call it. It is visible on the lock screen.
+
 **Quiet hours**
 
 - Silences calls between two times on the days you choose. Calls are not rejected: the caller hears normal ringing.
@@ -59,13 +64,25 @@ These are the design mockups the app was built from, not screenshots. Names and 
 - Silenced calls are marked in Recents.
 - Start and end are set on a 24-hour night dial.
 
+**Call blocking**
+
+- Block a number from Recents or a contact from its page. You are asked to confirm first.
+- Blocked calls are rejected without ringing or notifying, and are marked in Recents.
+- Optionally block hidden numbers, or every number not in your contacts. These two rules pause for an hour after you call an emergency number.
+- Calls only: texts and other apps are not affected.
+
+**WhatsApp**
+
+- A button on each number of a contact, and on an opened call in Recents, goes straight to the WhatsApp chat. Unsaved numbers don't need to be added first.
+- Local numbers get the SIM's country code. The button appears only if WhatsApp is installed.
+
 **Avatars**
 
 - 61 cartoon avatars. Each contact starts with a random young man, and you can change it by tapping the picture on the contact page.
 
 ## Privacy
 
-The app does not request internet access, so it can't send your contacts or calls anywhere. Backup is turned off.
+The app does not request internet access, so it can't send your contacts or calls anywhere by itself. The WhatsApp button passes the number you tap to WhatsApp. Backup is turned off.
 
 | Permission | Used for |
 |---|---|
@@ -75,7 +92,19 @@ The app does not request internet access, so it can't send your contacts or call
 | Vibrate | The buzz when a call is answered |
 | Wake lock | Controlling the screen during a call |
 
-## Build
+## Get the APK from GitHub Actions
+
+No Android tools needed, only a GitHub account:
+
+1. Fork this repository.
+2. In your fork, open the **Actions** tab and enable workflows if asked.
+3. Choose **Build APK**, then **Run workflow**.
+4. When the run finishes, download **dialer-apk** from its summary page and unzip it.
+5. Copy `app-release.apk` to the phone, open it and allow the install.
+
+Each run signs with a new debug key, so its APK can't update an installed Dialer. You would have to uninstall first, which erases the app's own data.
+
+## Build it yourself
 
 You need Android Studio, or the Android SDK (compile SDK 37) with JDK 21.
 
@@ -99,7 +128,7 @@ The release build is signed with the debug key, which suits personal use. Use yo
 
 - Not tested across different devices and Android versions.
 - The interface is in English only.
-- There is no export or backup yet. Uninstalling removes the app's own call history, avatar choices and quiet hours settings.
-- No call blocking, call notes or conference calls.
+- There is no export or backup yet. Uninstalling removes the app's own call history, call notes, avatar choices, blocked numbers and quiet hours settings.
+- No conference calls.
 
 As your default phone app it handles all your calls, so use it at your own risk.

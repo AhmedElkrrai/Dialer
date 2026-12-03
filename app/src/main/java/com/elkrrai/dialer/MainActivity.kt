@@ -18,6 +18,7 @@ import com.elkrrai.dialer.call.CallManager
 import com.elkrrai.dialer.call.Phase
 import com.elkrrai.dialer.call.Phone
 import com.elkrrai.dialer.data.Avatars
+import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.CallHistory
 import com.elkrrai.dialer.data.Categories
 import com.elkrrai.dialer.data.QuietHours
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
         Categories.init(this)
         Avatars.init(this)
         QuietHours.init(this)
+        Blocking.init(this)
         number = savedInstanceState?.getString(KEY_NUMBER) ?: dialledNumber(intent)
         tab = savedInstanceState?.getInt(KEY_TAB) ?: tabFor(intent)
         setContent {

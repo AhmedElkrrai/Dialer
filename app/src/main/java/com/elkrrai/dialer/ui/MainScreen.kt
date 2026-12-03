@@ -88,16 +88,19 @@ fun MainScreen(
         var contactId by rememberSaveable { mutableLongStateOf(NO_CONTACT) }
         var openNumber by rememberSaveable { mutableStateOf<String?>(null) }
         var quietOpen by rememberSaveable { mutableStateOf(false) }
+        var blockedOpen by rememberSaveable { mutableStateOf(false) }
         val closePage = {
             contactId = NO_CONTACT
             openNumber = null
             quietOpen = false
+            blockedOpen = false
         }
         val openContact = { id: Long ->
             openNumber = null
             contactId = id
         }
-        BackHandler(enabled = contactId != NO_CONTACT || openNumber != null || quietOpen, onBack = closePage)
+        val pageOpen = contactId != NO_CONTACT || openNumber != null || quietOpen || blockedOpen
+        BackHandler(enabled = pageOpen, onBack = closePage)
         // Keeps each tab's search, filter and scroll position while another is shown.
         val tabState = rememberSaveableStateHolder()
 
@@ -105,6 +108,8 @@ fun MainScreen(
             val unsaved = openNumber
             if (quietOpen) {
                 QuietHoursScreen(onBack = closePage)
+            } else if (blockedOpen) {
+                BlockedScreen(refreshKey, onBack = closePage)
             } else if (contactId != NO_CONTACT) {
                 ContactPage(contactId, refreshKey, onBack = closePage, onCall = onCall)
             } else if (unsaved != null) {
@@ -116,6 +121,7 @@ fun MainScreen(
                             refreshKey, onCall, openContact,
                             onOpenNumber = { openNumber = it },
                             onOpenQuiet = { quietOpen = true },
+                            onOpenBlocked = { blockedOpen = true },
                         )
                         CONTACTS_TAB -> ContactsScreen(refreshKey, onCall, openContact)
                         FAVORITES_TAB -> FavoritesScreen(refreshKey, onCall, openContact)

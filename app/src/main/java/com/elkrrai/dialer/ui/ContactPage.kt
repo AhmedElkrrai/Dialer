@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,12 +16,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.elkrrai.dialer.data.Avatars
+import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.Categories
 import com.elkrrai.dialer.data.ContactBook
 import kotlinx.coroutines.launch
@@ -52,6 +56,8 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
     val categories by Categories.list.collectAsState()
     val book = rememberContactBook(refreshKey)
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmBlock by rememberSaveable { mutableStateOf(false) }
+    val blocking by Blocking.settings.collectAsState()
 
     val contact = (book as? BookState.Loaded)?.contacts?.firstOrNull { it.id == contactId }
     // Deleted here or elsewhere: there is nothing left to show.
@@ -65,7 +71,10 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
     var showHistory by rememberSaveable { mutableStateOf(false) }
     var period by rememberSaveable { mutableStateOf(Period.ALL) }
     val numbers = contact.numbers.map { it.number }
+    val blocked = numbers.any { blocking.holds(it) }
     val calls = rememberHistory(numbers)
+    val notes = rememberNotes(numbers)
+    var draft by rememberSaveable(stateSaver = NoteDraftSaver) { mutableStateOf<NoteDraft?>(null) }
     val face = faceFor(numbers)
     var pickingAvatar by remember { mutableStateOf(false) }
     val tabs: @Composable () -> Unit = {
@@ -79,6 +88,7 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconSquare(Icons.Back, "Back", onClick = onBack)
             Spacer(Modifier.weight(1f))
+            BlockButton(blocked) { if (blocked) Blocking.unblock(numbers) else confirmBlock = true }
             IconSquare(
                 Icons.Star,
                 if (contact.starred) "Remove from favorites" else "Add to favorites",
@@ -108,6 +118,12 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
                 historyItems(
                     calls, period, { period = it },
                     detailed = true, showNumber = contact.numbers.size > 1,
+                    notes = notes,
+                    onNote = { key, date, text ->
+                        draft = NoteDraft(
+                            key, date, noteTitle(context, contact.name, date), text, existed = text.isNotEmpty(),
+                        )
+                    },
                 )
             }
         } else {
@@ -126,6 +142,12 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
                         contact.name, fontSize = 28.sp, fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp),
                     )
+                    if (blocked) {
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Ban, contentDescription = null, Modifier.padding(end = 6.dp).size(14.dp), tint = Red)
+                            Text("Blocked", color = Red, fontSize = 13.sp)
+                        }
+                    }
                 }
 
                 tabs()
@@ -140,7 +162,29 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
                         .border(1.dp, GlassEdge, shape)
                         .padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp),
                 ) {
-                    contact.numbers.forEach { NumberLine(it, onCall) }
+                    contact.numbers.forEach { NumberLine(it, whatsApp = true, onCall = onCall) }
+                }
+
+                // A note written here is filed under the default number.
+                val noteKey = contact.numbers.sortedByDescending { it.isDefault }
+                    .map { ContactBook.numberKey(it.number) }
+                    .firstOrNull { it.isNotEmpty() }
+                if (noteKey != null) {
+                    ContactNotes(
+                        notes,
+                        onAdd = {
+                            val now = System.currentTimeMillis()
+                            draft = NoteDraft(
+                                noteKey, now, noteTitle(context, contact.name, now), "", existed = false,
+                            )
+                        },
+                        onOpen = { note ->
+                            draft = NoteDraft(
+                                note.numberKey, note.callDate, noteTitle(context, contact.name, note.callDate),
+                                note.text, existed = true,
+                            )
+                        },
+                    )
                 }
 
                 Text(
@@ -166,6 +210,10 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
         }
     }
 
+    draft?.let { open ->
+        NoteSheet(open, onChange = { draft = open.copy(text = it) }, onClose = { draft = null })
+    }
+
     if (pickingAvatar) {
         AvatarPickerDialog(
             current = face,
@@ -174,6 +222,17 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
                 pickingAvatar = false
             },
             onDismiss = { pickingAvatar = false },
+        )
+    }
+
+    if (confirmBlock) {
+        BlockSheet(
+            contact.name,
+            onBlock = {
+                Blocking.block(numbers)
+                confirmBlock = false
+            },
+            onDismiss = { confirmBlock = false },
         )
     }
 
@@ -193,6 +252,26 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
                 }) { Text("Delete", color = Red) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Lit red while the contact is blocked. */
+@Composable
+private fun BlockButton(blocked: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier
+            .size(42.dp)
+            .clip(shape)
+            .background(if (blocked) Red.copy(alpha = 0.15f) else Glass)
+            .then(if (blocked) Modifier.border(1.dp, Red.copy(alpha = 0.47f), shape) else Modifier)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Ban, contentDescription = if (blocked) "Unblock" else "Block", Modifier.size(20.dp),
+            tint = if (blocked) Red else Ink,
         )
     }
 }

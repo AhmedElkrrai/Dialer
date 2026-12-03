@@ -24,6 +24,8 @@ data class CallUi(
     val canHold: Boolean = false,
     val endReason: String = "",
     val durationMs: Long = 0L,
+    /** Wall-clock time the call began, the same moment the phone's call log records. */
+    val startedAt: Long = 0L,
 )
 
 data class AudioUi(
@@ -43,7 +45,7 @@ data class CallsState(
 
 /** Single source of truth for calls. All Telecom callbacks arrive on the main thread. */
 object CallManager {
-    private class Meta(val incoming: Boolean) {
+    private class Meta(val incoming: Boolean, val startedAt: Long) {
         var connectedAt = 0L
     }
 
@@ -51,6 +53,11 @@ object CallManager {
     private val handler = Handler(Looper.getMainLooper())
     private val closeEnded = Runnable { dismissEnded() }
     private var service: DialerInCallService? = null
+    private var writingNote = false
+
+    /** How long the screen of an answered call stays, leaving time to reach for the note button. */
+    private const val ENDED_MS = 6000L
+    private const val AFTER_NOTE_MS = 2500L
 
     private val _state = MutableStateFlow(CallsState())
     val state: StateFlow<CallsState> = _state.asStateFlow()
@@ -74,7 +81,10 @@ object CallManager {
 
     fun add(call: Call) {
         handler.removeCallbacks(closeEnded)
-        calls[call] = Meta(incoming = call.state == Call.STATE_RINGING)
+        calls[call] = Meta(
+            incoming = call.state == Call.STATE_RINGING,
+            startedAt = call.details.creationTimeMillis.takeIf { it > 0 } ?: System.currentTimeMillis(),
+        )
         // A call that is already active here was answered before we attached, so don't buzz for it.
         if (call.state == Call.STATE_ACTIVE || call.state == Call.STATE_HOLDING) {
             calls[call]?.connectedAt = connectTime(call)
@@ -152,6 +162,14 @@ object CallManager {
     fun dismissEnded() {
         handler.removeCallbacks(closeEnded)
         if (_state.value.call?.phase == Phase.ENDED) _state.update { it.copy(call = null) }
+    }
+
+    /** An ended call stays on screen for as long as its note is being written. */
+    fun setWritingNote(writing: Boolean) {
+        writingNote = writing
+        handler.removeCallbacks(closeEnded)
+        val ended = _state.value.call?.takeIf { it.phase == Phase.ENDED } ?: return
+        if (!writing && ended.durationMs > 0) handler.postDelayed(closeEnded, AFTER_NOTE_MS)
     }
 
     /** True while the phone may be held to the ear, so the proximity sensor should blank the screen. */
@@ -232,6 +250,7 @@ object CallManager {
             incoming = meta.incoming,
             connectedAt = meta.connectedAt,
             canHold = call.details.can(Call.Details.CAPABILITY_HOLD),
+            startedAt = meta.startedAt,
         )
     }
 
@@ -259,11 +278,13 @@ object CallManager {
             connectedAt = meta.connectedAt,
             endReason = reason,
             durationMs = if (answered) System.currentTimeMillis() - meta.connectedAt else 0L,
+            startedAt = meta.startedAt,
         )
         _state.update { it.copy(call = ui, waiting = null, held = null) }
         // Failures stay on screen so they can be read and retried.
         when {
-            answered -> handler.postDelayed(closeEnded, 2500)
+            writingNote -> Unit
+            answered -> handler.postDelayed(closeEnded, ENDED_MS)
             code == DisconnectCause.LOCAL || code == DisconnectCause.CANCELED ->
                 handler.postDelayed(closeEnded, 1200)
         }

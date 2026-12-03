@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,11 +41,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.CallKind
 import com.elkrrai.dialer.data.Categories
 import com.elkrrai.dialer.data.Category
@@ -75,10 +79,14 @@ fun RecentsScreen(
     onOpenContact: (Long) -> Unit,
     onOpenNumber: (String) -> Unit,
     onOpenQuiet: () -> Unit,
+    onOpenBlocked: () -> Unit,
 ) {
     val context = LocalContext.current
     val quiet = rememberQuietWindow()
     val screened by QuietHours.log.collectAsState()
+    val blocking by Blocking.settings.collectAsState()
+    // The number waiting for the user to confirm that it should be blocked.
+    var toBlock by rememberSaveable { mutableStateOf<String?>(null) }
     var changes by remember { mutableIntStateOf(0) }
     DisposableEffect(refreshKey) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -120,6 +128,9 @@ fun RecentsScreen(
                 "Recents", fontSize = 30.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
             )
+            Box(Modifier.padding(end = 8.dp)) {
+                IconSquare(Icons.Ban, "Blocked numbers", onClick = onOpenBlocked)
+            }
             // Lit while quiet hours are running.
             Box(
                 Modifier
@@ -196,6 +207,9 @@ fun RecentsScreen(
                             onToggle = { openId = if (openId == call.id) -1L else call.id },
                             onCall = { onCall(call.number) },
                             onText = { sendText(context, call.number) },
+                            blocked = blocking.holds(call.number),
+                            onBlock = { toBlock = call.number },
+                            onUnblock = { Blocking.unblock(listOf(call.number)) },
                             onInfo = {
                                 if (contact != null) onOpenContact(contact.id) else onOpenNumber(call.number)
                             },
@@ -204,6 +218,18 @@ fun RecentsScreen(
                 }
             }
         }
+    }
+
+    toBlock?.let { number ->
+        val name = byNumber[ContactBook.numberKey(number)]?.name?.takeIf { it.isNotBlank() }
+        BlockSheet(
+            name ?: number,
+            onBlock = {
+                Blocking.block(listOf(number))
+                toBlock = null
+            },
+            onDismiss = { toBlock = null },
+        )
     }
 }
 
@@ -217,6 +243,9 @@ private fun CallRow(
     onToggle: () -> Unit,
     onCall: () -> Unit,
     onText: () -> Unit,
+    blocked: Boolean,
+    onBlock: () -> Unit,
+    onUnblock: () -> Unit,
     onInfo: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -266,14 +295,63 @@ private fun CallRow(
                     Text(call.number, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 66.dp))
                 }
                 if (callable) {
+                    val whatsApp = rememberWhatsApp(call.number)
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Action("Call", Icons.Phone, onCall, Modifier.weight(1.4f), primary = true)
-                        Action("Text", Icons.Message, onText, Modifier.weight(1f))
-                        Action("Info", Icons.User, onInfo, Modifier.weight(1f))
+                        if (whatsApp == null) {
+                            Action("Call", Icons.Phone, onCall, Modifier.weight(1.4f), primary = true)
+                            Action("Text", Icons.Message, onText, Modifier.weight(1f))
+                            Action("Info", Icons.User, onInfo, Modifier.weight(1f))
+                        } else {
+                            // Four don't fit side by side with their labels, so the lesser three stack.
+                            Action("Call", Icons.Phone, onCall, Modifier.weight(1.5f).height(52.dp), primary = true)
+                            StackedAction("WhatsApp", Icons.WhatsApp, whatsApp, Modifier.weight(1f), Green)
+                            StackedAction("Text", Icons.Message, onText, Modifier.weight(1f))
+                            StackedAction("Info", Icons.User, onInfo, Modifier.weight(1f))
+                        }
                     }
+                    BlockLink(blocked, onClick = if (blocked) onUnblock else onBlock)
                 }
             }
         }
+    }
+}
+
+/** A narrow button of an open row: the icon above its label. */
+@Composable
+private fun StackedAction(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier, accent: Color? = null) {
+    Column(
+        modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(accent?.copy(alpha = 0.12f) ?: Glass)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = accent ?: Ink)
+        Text(label, color = accent ?: Ink, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+/** The quiet line under a row's buttons that blocks its number, or takes the block back. */
+@Composable
+private fun BlockLink(blocked: Boolean, onClick: () -> Unit) {
+    val color = if (blocked) Dim else Red
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Ban, contentDescription = null, Modifier.padding(end = 7.dp).size(16.dp), tint = color)
+        Text(
+            if (blocked) "Unblock this number" else "Block this number",
+            color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -301,6 +379,7 @@ private fun KindLine(call: RecentCall, screened: ScreenedCall?) {
         Icon(
             when {
                 silenced -> Icons.Moon
+                call.kind == CallKind.BLOCKED -> Icons.Ban
                 call.kind == CallKind.OUTGOING -> Icons.Outgoing
                 else -> Icons.Incoming
             },

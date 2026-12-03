@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,6 +43,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,10 +66,13 @@ import com.elkrrai.dialer.call.CallUi
 import com.elkrrai.dialer.call.CallsState
 import com.elkrrai.dialer.call.Phase
 import com.elkrrai.dialer.data.Category
+import com.elkrrai.dialer.data.ContactBook
+import com.elkrrai.dialer.data.Notes
 import com.elkrrai.dialer.data.ContactInfo
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import android.telecom.CallAudioState
+import android.text.format.DateUtils
 
 /** One screen per call state. The colour of the whole screen says which one you're in. */
 @Composable
@@ -74,6 +80,8 @@ fun CallScreen(
     state: CallsState,
     contact: ContactInfo?,
     category: Category?,
+    /** Every number of the caller, for the notes of earlier calls. */
+    numbers: List<String>,
     /** Names for the waiting and held calls, if there are any. */
     waitingName: String,
     heldName: String,
@@ -97,6 +105,33 @@ fun CallScreen(
     var keypadOpen by remember { mutableStateOf(false) }
     val inCall = call.phase == Phase.DIALING || call.phase == Phase.ACTIVE || call.phase == Phase.HOLDING
     val showKeypad = keypadOpen && inCall
+
+    val context = LocalContext.current
+    val noteKey = ContactBook.numberKey(call.number)
+    val notes = rememberNotes(numbers)
+    val thisNote = notes.firstOrNull { it.numberKey == noteKey && it.callDate == call.startedAt }
+    val lastNote = notes.firstOrNull { it.callDate != call.startedAt }
+    var draft by rememberSaveable(stateSaver = NoteDraftSaver) { mutableStateOf<NoteDraft?>(null) }
+    val openNote = {
+        draft = NoteDraft(
+            noteKey, call.startedAt, noteTitle(context, name, call.startedAt),
+            thisNote?.text.orEmpty(), existed = thisNote != null,
+        )
+    }
+    // Another call ringing must not be hidden behind the sheet: keep what was typed and close it.
+    val ringing = call.phase == Phase.INCOMING || state.waiting != null
+    LaunchedEffect(ringing) {
+        val open = draft ?: return@LaunchedEffect
+        if (ringing && open.callDate != call.startedAt || state.waiting != null) {
+            if (open.text.isNotBlank()) Notes.save(context, open.numberKey, open.callDate, open.text)
+            draft = null
+        }
+    }
+    val writing = draft != null
+    DisposableEffect(writing) {
+        if (writing) CallManager.setWritingNote(true)
+        onDispose { if (writing) CallManager.setWritingNote(false) }
+    }
 
     Column(
         Modifier
@@ -149,6 +184,18 @@ fun CallScreen(
                 val detail = if (call.durationMs > 0) formatDuration(call.durationMs) else "Not answered"
                 Text(detail, color = Dim, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
             }
+            val connected = call.phase == Phase.ACTIVE || call.phase == Phase.HOLDING
+            if (connected && noteKey.isNotEmpty() && state.waiting == null) {
+                NoteButton(existing = thisNote != null, Modifier.padding(top = 8.dp).height(40.dp), openNote)
+            }
+            // What was written last time, there before you answer or while it rings.
+            val waitingForAnswer = call.phase == Phase.INCOMING || call.phase == Phase.DIALING
+            if (waitingForAnswer && lastNote != null && state.waiting == null) {
+                val age = DateUtils.getRelativeTimeSpanString(
+                    lastNote.callDate, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS,
+                ).toString()
+                NoteCard("Your last note · $age", lastNote.text, Modifier.padding(top = 12.dp), maxLines = 3)
+            }
             Spacer(Modifier.height(16.dp))
         }
 
@@ -163,6 +210,10 @@ fun CallScreen(
             }
 
             call.phase == Phase.ENDED -> {
+                if (noteKey.isNotEmpty()) {
+                    NoteButton(existing = thisNote != null, Modifier.fillMaxWidth().height(60.dp), openNote)
+                    Spacer(Modifier.height(10.dp))
+                }
                 if (call.number.isNotEmpty()) {
                     PillButton(
                         "Call again", { onCallAgain(call.number) },
@@ -173,6 +224,10 @@ fun CallScreen(
                 PillButton("Close", CallManager::dismissEnded)
             }
         }
+    }
+
+    draft?.let { open ->
+        NoteSheet(open, onChange = { draft = open.copy(text = it) }, onClose = { draft = null })
     }
 }
 

@@ -47,6 +47,8 @@ object RecentCalls {
             cached = null
             return@withContext null
         }
+        Blocking.init(context)
+        val rejected = Blocking.log.value
         val rows = mutableListOf<RecentCall>()
         context.contentResolver.query(
             Calls.CONTENT_URI,
@@ -60,8 +62,13 @@ object RecentCalls {
             var read = 0
             while (read++ < MAX_ENTRIES && cursor.moveToNext()) {
                 val number = cursor.getString(1).orEmpty()
-                val kind = kindOf(cursor.getInt(2))
                 val time = cursor.getLong(3)
+                // Some phones log a call we rejected as missed.
+                val kind = kindOf(cursor.getInt(2)).let {
+                    if (it != CallKind.OUTGOING && it != CallKind.VOICEMAIL &&
+                        Blocking.wasRejected(rejected, number, time)
+                    ) CallKind.BLOCKED else it
+                }
                 val unseen = if (kind == CallKind.MISSED && cursor.getInt(5) == 1) 1 else 0
                 val last = rows.lastOrNull()
                 if (last != null && last.number == number && last.kind == kind && sameDay(last.time, time)) {

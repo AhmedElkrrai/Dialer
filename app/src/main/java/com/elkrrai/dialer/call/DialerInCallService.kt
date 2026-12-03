@@ -16,6 +16,7 @@ import android.telecom.InCallService
 import android.telecom.TelecomManager
 import com.elkrrai.dialer.CallActivity
 import com.elkrrai.dialer.R
+import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.CallHistory
 import com.elkrrai.dialer.data.QuietHours
 import kotlin.concurrent.thread
@@ -48,6 +49,7 @@ class DialerInCallService : InCallService() {
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         callAudioState?.let { CallManager.audioChanged(it) }
+        if (call.state == Call.STATE_RINGING && rejectedAsBlocked(call)) return
         // Only a call arriving on its own is held back: during another call you're awake.
         if (call.state == Call.STATE_RINGING && calls.size == 1 && silencedForQuietHours(call)) return
         show(call)
@@ -58,12 +60,25 @@ class DialerInCallService : InCallService() {
         startActivity(callScreenIntent())
     }
 
+    /**
+     * Blocked callers are normally turned away by [DialerScreeningService] before they get
+     * here. This catches them on a phone that doesn't ask it.
+     */
+    private fun rejectedAsBlocked(call: Call): Boolean {
+        if (!Blocking.rejects(this, numberOf(call), timeOf(call))) return false
+        call.reject(false, null)
+        return true
+    }
+
+    private fun numberOf(call: Call) = call.details.handle?.schemeSpecificPart.orEmpty()
+
+    private fun timeOf(call: Call) =
+        call.details.creationTimeMillis.takeIf { it > 0 } ?: System.currentTimeMillis()
+
     /** Stops the ringing of a call that quiet hours hold back. No screen or notification follows. */
     @Suppress("MissingPermission") // Allowed to the default phone app.
     private fun silencedForQuietHours(call: Call): Boolean {
-        val number = call.details.handle?.schemeSpecificPart.orEmpty()
-        val time = call.details.creationTimeMillis.takeIf { it > 0 } ?: System.currentTimeMillis()
-        if (!QuietHours.silences(this, number, time)) return false
+        if (!QuietHours.silences(this, numberOf(call), timeOf(call))) return false
         // If the ringer can't be stopped, show the call rather than ring with no screen.
         runCatching { getSystemService(TelecomManager::class.java).silenceRinger() }
             .onFailure { return false }
