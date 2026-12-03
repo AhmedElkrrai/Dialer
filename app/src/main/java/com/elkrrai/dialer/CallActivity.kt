@@ -1,0 +1,99 @@
+package com.elkrrai.dialer
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import com.elkrrai.dialer.call.CallManager
+import com.elkrrai.dialer.call.Phase
+import com.elkrrai.dialer.call.Phone
+import com.elkrrai.dialer.data.Avatars
+import com.elkrrai.dialer.data.Categories
+import com.elkrrai.dialer.data.ContactBook
+import com.elkrrai.dialer.data.ContactInfo
+import com.elkrrai.dialer.data.Contacts
+import com.elkrrai.dialer.ui.CONTACTS_TAB
+import com.elkrrai.dialer.ui.CallScreen
+import com.elkrrai.dialer.ui.DialerTheme
+
+/** Hosts the call screens, over the lock screen too. */
+class CallActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        Categories.init(this)
+        Avatars.init(this)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        setContent {
+            DialerTheme {
+                val state by CallManager.state.collectAsState()
+                val call = state.call
+                val contact by produceState<ContactInfo?>(null, call?.number) {
+                    value = null
+                    value = call?.number?.let { Contacts.byNumber(this@CallActivity, it) }
+                }
+                // A contact added since the lists were last open has no avatar yet.
+                LaunchedEffect(contact) {
+                    val number = contact?.number ?: return@LaunchedEffect
+                    if (ContactBook.numberKey(number) !in Avatars.choices.value) {
+                        ContactBook.load(this@CallActivity)
+                    }
+                }
+
+                val categories by Categories.list.collectAsState()
+                val groups by produceState(emptySet<String>(), contact?.id) {
+                    value = contact?.id?.let { Categories.memberships(this@CallActivity)[it] }.orEmpty()
+                }
+
+                val waitingName = callerName(state.waiting?.number)
+                val heldName = callerName(state.held?.number)
+
+                LaunchedEffect(call == null) {
+                    if (call == null) finishAndRemoveTask()
+                }
+                // Stay lit while ringing or dialing. Otherwise the usual screen timeout
+                // applies, and the proximity sensor handles the ear.
+                LaunchedEffect(call?.phase, state.waiting != null) {
+                    val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    val waiting = call?.phase == Phase.INCOMING || call?.phase == Phase.DIALING ||
+                        state.waiting != null
+                    if (waiting) window.addFlags(flag) else window.clearFlags(flag)
+                }
+
+                CallScreen(
+                    state, contact,
+                    category = categories.firstOrNull { it.holds(groups) },
+                    waitingName = waitingName,
+                    heldName = heldName,
+                    onCallAgain = { Phone.place(this, it) },
+                    onOpenContacts = ::openContacts,
+                )
+            }
+        }
+    }
+
+    /** Contact name for a number, falling back to the number itself. */
+    @Composable
+    private fun callerName(number: String?): String {
+        val name by produceState("", number) {
+            value = number?.let { Contacts.byNumber(this@CallActivity, it)?.name }.orEmpty()
+        }
+        return name.ifEmpty { number.orEmpty().ifEmpty { "Private number" } }
+    }
+
+    private fun openContacts() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(MainActivity.EXTRA_TAB, CONTACTS_TAB)
+        )
+    }
+}

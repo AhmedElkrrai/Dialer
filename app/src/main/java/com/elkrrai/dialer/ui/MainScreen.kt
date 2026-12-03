@@ -1,0 +1,244 @@
+package com.elkrrai.dialer.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.elkrrai.dialer.data.ContactInfo
+import com.elkrrai.dialer.data.Contacts
+
+private val Tabs = listOf(
+    "Recents" to Icons.Clock,
+    "Contacts" to Icons.Users,
+    "Favorites" to Icons.Star,
+    "Keypad" to Icons.Keypad,
+)
+const val RECENTS_TAB = 0
+const val CONTACTS_TAB = 1
+private const val FAVORITES_TAB = 2
+const val KEYPAD_TAB = 3
+private const val NO_CONTACT = -1L
+
+@Composable
+fun MainScreen(
+    tab: Int,
+    onTabChange: (Int) -> Unit,
+    /** Changes when the screen resumes, so lists reload after permission or day changes. */
+    refreshKey: Int,
+    number: String,
+    onNumberChange: (String) -> Unit,
+    onCall: (String) -> Unit,
+    isDefault: Boolean,
+    onMakeDefault: () -> Unit,
+    hasOngoingCall: Boolean,
+    onReturnToCall: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .aura(Violet, Magenta)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        if (hasOngoingCall) {
+            PillButton("Return to call", onReturnToCall, icon = Icons.Phone, brush = GoBrush, contentColor = OnBright)
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!isDefault) {
+            PillButton("Make Dialer your phone app", onMakeDefault)
+            Spacer(Modifier.height(10.dp))
+        }
+
+        var contactId by rememberSaveable { mutableLongStateOf(NO_CONTACT) }
+        var openNumber by rememberSaveable { mutableStateOf<String?>(null) }
+        var quietOpen by rememberSaveable { mutableStateOf(false) }
+        val closePage = {
+            contactId = NO_CONTACT
+            openNumber = null
+            quietOpen = false
+        }
+        val openContact = { id: Long ->
+            openNumber = null
+            contactId = id
+        }
+        BackHandler(enabled = contactId != NO_CONTACT || openNumber != null || quietOpen, onBack = closePage)
+        // Keeps each tab's search, filter and scroll position while another is shown.
+        val tabState = rememberSaveableStateHolder()
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val unsaved = openNumber
+            if (quietOpen) {
+                QuietHoursScreen(onBack = closePage)
+            } else if (contactId != NO_CONTACT) {
+                ContactPage(contactId, refreshKey, onBack = closePage, onCall = onCall)
+            } else if (unsaved != null) {
+                NumberPage(unsaved, refreshKey, onBack = closePage, onCall = onCall, onOpenContact = openContact)
+            } else {
+                tabState.SaveableStateProvider(tab) {
+                    when (tab) {
+                        RECENTS_TAB -> RecentsScreen(
+                            refreshKey, onCall, openContact,
+                            onOpenNumber = { openNumber = it },
+                            onOpenQuiet = { quietOpen = true },
+                        )
+                        CONTACTS_TAB -> ContactsScreen(refreshKey, onCall, openContact)
+                        FAVORITES_TAB -> FavoritesScreen(refreshKey, onCall, openContact)
+                        else -> Dialpad(number, onNumberChange, onCall)
+                    }
+                }
+            }
+        }
+
+        NavBar(tab, onSelect = {
+            closePage()
+            onTabChange(it)
+        })
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Dialpad(number: String, onNumberChange: (String) -> Unit, onCall: (String) -> Unit) {
+    val context = LocalContext.current
+    val suggestion by produceState<ContactInfo?>(null, number) {
+        value = Contacts.suggest(context, number)
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val keyHeight = if (maxHeight < 540.dp) 50.dp else 64.dp
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxWidth().height(68.dp)) {
+                suggestion?.let { match ->
+                    // Tapping only fills the number in. Calling always takes the call button.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onNumberChange(match.number.filter { it.isDigit() || it in "+*#" }) }
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(match.name, match.photoUri, 52.dp, Cyan, face = faceFor(listOf(match.number)))
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(match.name, fontWeight = FontWeight.SemiBold)
+                            Text(match.number, color = Dim, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.size(48.dp))
+                Text(
+                    number.takeLast(18),
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Light,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    if (number.isNotEmpty()) {
+                        Icon(
+                            Icons.Backspace,
+                            contentDescription = "Delete. Hold to clear",
+                            tint = Dim,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = { onNumberChange(number.dropLast(1)) },
+                                    onLongClick = { onNumberChange("") },
+                                )
+                                .padding(12.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            KeyGrid(
+                onKey = { onNumberChange(number + it) },
+                keyHeight = keyHeight,
+                onZeroLongPress = { onNumberChange("$number+") },
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier
+                    .size(72.dp)
+                    .glow(Green)
+                    .clip(CircleShape)
+                    .background(GoBrush)
+                    .clickable { onCall(number) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Phone, contentDescription = "Call", Modifier.size(30.dp), tint = OnBright)
+            }
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun NavBar(selected: Int, onSelect: (Int) -> Unit) {
+    val shape = RoundedCornerShape(28.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(androidx.compose.ui.graphics.Color(0xFF141830))
+            .border(1.dp, GlassEdge, shape)
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Tabs.forEachIndexed { index, (label, icon) ->
+            val on = index == selected
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (on) Cyan.copy(alpha = 0.1f) else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 7.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = if (on) Cyan else Dim)
+                Text(label, fontSize = 11.sp, color = if (on) Cyan else Dim)
+            }
+        }
+    }
+}
