@@ -242,11 +242,20 @@ fun NumberPage(
 
 /** Small avatar beside the name, so the history starts high on the screen. */
 @Composable
-fun WhoRow(name: String, subtitle: String, photoUri: String?, style: CategoryStyle, face: Int = Avatars.NONE) {
+fun WhoRow(
+    name: String,
+    subtitle: String,
+    photoUri: String?,
+    style: CategoryStyle,
+    face: Int = Avatars.NONE,
+    /** Lets the contact page animate these two to and from their larger selves. */
+    avatarModifier: Modifier = Modifier,
+    nameModifier: Modifier = Modifier,
+) {
     Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(name, photoUri, 66.dp, style.ring, colors = style.fill, face = face)
+        Avatar(name, photoUri, 66.dp, style.ring, avatarModifier, colors = style.fill, face = face)
         Column(Modifier.padding(start = 12.dp)) {
-            Text(name, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text(name, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = nameModifier)
             Text(subtitle, color = Dim, fontSize = 13.sp)
         }
     }

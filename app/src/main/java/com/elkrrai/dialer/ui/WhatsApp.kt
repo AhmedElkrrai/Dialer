@@ -29,7 +29,7 @@ private val Packages = listOf("com.whatsapp", "com.whatsapp.w4b")
  * is one it couldn't take. It only ever opens the chat.
  */
 @Composable
-fun rememberWhatsApp(number: String): (() -> Unit)? {
+private fun rememberWhatsApp(number: String): (() -> Unit)? {
     val context = LocalContext.current
     val intent = remember(number) { chatIntent(context, number) }
     return intent?.let { target -> { openIntent(context, target) } }

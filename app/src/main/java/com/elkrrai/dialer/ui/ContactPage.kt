@@ -3,6 +3,14 @@ package com.elkrrai.dialer.ui
 import android.content.Intent
 import android.provider.ContactsContract
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +57,10 @@ import com.elkrrai.dialer.data.Categories
 import com.elkrrai.dialer.data.ContactBook
 import kotlinx.coroutines.launch
 
+/** How long the avatar takes to move between the Info and History tabs. */
+private const val MOVE_MS = 350
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (String) -> Unit) {
     val context = LocalContext.current
@@ -107,105 +119,127 @@ fun ContactPage(contactId: Long, refreshKey: Int, onBack: () -> Unit, onCall: (S
             IconSquare(Icons.Trash, "Delete contact") { confirmDelete = true }
         }
 
-        if (showHistory) {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                item(key = "who") {
-                    val category = categories.firstOrNull { it.holds(contact.groups) }
-                    val subtitle = listOfNotNull(category?.name, contact.numbers.first().number).joinToString(" · ")
-                    WhoRow(contact.name, subtitle, contact.thumbnailUri, style, face)
-                }
-                item(key = "tabs") { tabs() }
-                historyItems(
-                    calls, period, { period = it },
-                    detailed = true, showNumber = contact.numbers.size > 1,
-                    notes = notes,
-                    onNote = { key, date, text ->
-                        draft = NoteDraft(
-                            key, date, noteTitle(context, contact.name, date), text, existed = text.isNotEmpty(),
-                        )
-                    },
+        // The avatar, name and tabs travel between their places on the two tabs, growing and
+        // shrinking on the way, while the rest fades.
+        SharedTransitionLayout(Modifier.fillMaxWidth().weight(1f)) {
+            AnimatedContent(
+                targetState = showHistory,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { fadeIn(tween(MOVE_MS)) togetherWith fadeOut(tween(MOVE_MS / 2)) },
+                label = "contactTab",
+            ) { history ->
+                val move = BoundsTransform { _, _ -> tween(MOVE_MS) }
+                val avatarMove = Modifier.sharedElement(
+                    rememberSharedContentState("avatar"), this@AnimatedContent, boundsTransform = move,
                 )
-            }
-        } else {
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Avatar(
-                        contact.name, contact.photoUri, 140.dp, style.ring,
-                        modifier = Modifier.glow(style.ring).clip(CircleShape).clickable { pickingAvatar = true },
-                        colors = style.fill, face = face,
-                    )
-                    Text(
-                        "Tap picture to change", color = Dim, fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                    Text(
-                        contact.name, fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp),
-                    )
-                    if (blocked) {
-                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Ban, contentDescription = null, Modifier.padding(end = 6.dp).size(14.dp), tint = Red)
-                            Text("Blocked", color = Red, fontSize = 13.sp)
+                // The text size differs, so the name is scaled between the two.
+                val nameMove = Modifier.sharedBounds(
+                    rememberSharedContentState("name"), this@AnimatedContent, boundsTransform = move,
+                )
+                val tabsMove = Modifier.sharedElement(
+                    rememberSharedContentState("tabs"), this@AnimatedContent, boundsTransform = move,
+                )
+                if (history) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        item(key = "who") {
+                            val category = categories.firstOrNull { it.holds(contact.groups) }
+                            val subtitle = listOfNotNull(category?.name, contact.numbers.first().number).joinToString(" · ")
+                            WhoRow(contact.name, subtitle, contact.thumbnailUri, style, face, avatarMove, nameMove)
                         }
+                        item(key = "tabs") { Box(tabsMove) { tabs() } }
+                        historyItems(
+                            calls, period, { period = it },
+                            detailed = true, showNumber = contact.numbers.size > 1,
+                            notes = notes,
+                            onNote = { key, date, text ->
+                                draft = NoteDraft(
+                                    key, date, noteTitle(context, contact.name, date), text, existed = text.isNotEmpty(),
+                                )
+                            },
+                        )
                     }
-                }
-
-                tabs()
-                Spacer(Modifier.height(12.dp))
-
-                val shape = RoundedCornerShape(24.dp)
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(shape)
-                        .background(Glass)
-                        .border(1.dp, GlassEdge, shape)
-                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp),
-                ) {
-                    contact.numbers.forEach { NumberLine(it, whatsApp = true, onCall = onCall) }
-                }
-
-                // A note written here is filed under the default number.
-                val noteKey = contact.numbers.sortedByDescending { it.isDefault }
-                    .map { ContactBook.numberKey(it.number) }
-                    .firstOrNull { it.isNotEmpty() }
-                if (noteKey != null) {
-                    ContactNotes(
-                        notes,
-                        onAdd = {
-                            val now = System.currentTimeMillis()
-                            draft = NoteDraft(
-                                noteKey, now, noteTitle(context, contact.name, now), "", existed = false,
+                } else {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Avatar(
+                                contact.name, contact.photoUri, 140.dp, style.ring,
+                                modifier = avatarMove.glow(style.ring).clip(CircleShape).clickable { pickingAvatar = true },
+                                colors = style.fill, face = face,
                             )
-                        },
-                        onOpen = { note ->
-                            draft = NoteDraft(
-                                note.numberKey, note.callDate, noteTitle(context, contact.name, note.callDate),
-                                note.text, existed = true,
+                            Text(
+                                "Tap picture to change", color = Dim, fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 6.dp),
                             )
-                        },
-                    )
-                }
-
-                Text(
-                    "CATEGORIES", color = Dim, fontSize = 11.sp, letterSpacing = 1.5.sp,
-                    modifier = Modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp),
-                )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    categories.forEach { category ->
-                        val member = category.holds(contact.groups)
-                        FilterChip(category.name, selected = member, color = categoryStyle(category).ring) {
-                            scope.launch {
-                                if (member) {
-                                    Categories.unassign(context, listOf(contact.id), category)
-                                } else if (Categories.assign(context, listOf(contact.id), category) > 0) {
-                                    Toast.makeText(context, "SIM contacts can't have categories", Toast.LENGTH_LONG).show()
+                            Text(
+                                contact.name, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp).then(nameMove),
+                            )
+                            if (blocked) {
+                                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Ban, contentDescription = null, Modifier.padding(end = 6.dp).size(14.dp), tint = Red)
+                                    Text("Blocked", color = Red, fontSize = 13.sp)
                                 }
                             }
                         }
+
+                        Box(tabsMove) { tabs() }
+                        Spacer(Modifier.height(12.dp))
+
+                        val shape = RoundedCornerShape(24.dp)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(Glass)
+                                .border(1.dp, GlassEdge, shape)
+                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp),
+                        ) {
+                            contact.numbers.forEach { NumberLine(it, onContactPage = true, onCall = onCall) }
+                        }
+
+                        // A note written here is filed under the default number.
+                        val noteKey = contact.numbers.sortedByDescending { it.isDefault }
+                            .map { ContactBook.numberKey(it.number) }
+                            .firstOrNull { it.isNotEmpty() }
+                        if (noteKey != null) {
+                            ContactNotes(
+                                notes,
+                                onAdd = {
+                                    val now = System.currentTimeMillis()
+                                    draft = NoteDraft(
+                                        noteKey, now, noteTitle(context, contact.name, now), "", existed = false,
+                                    )
+                                },
+                                onOpen = { note ->
+                                    draft = NoteDraft(
+                                        note.numberKey, note.callDate, noteTitle(context, contact.name, note.callDate),
+                                        note.text, existed = true,
+                                    )
+                                },
+                            )
+                        }
+
+                        Text(
+                            "CATEGORIES", color = Dim, fontSize = 11.sp, letterSpacing = 1.5.sp,
+                            modifier = Modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp),
+                        )
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            categories.forEach { category ->
+                                val member = category.holds(contact.groups)
+                                FilterChip(category.name, selected = member, color = categoryStyle(category).ring) {
+                                    scope.launch {
+                                        if (member) {
+                                            Categories.unassign(context, listOf(contact.id), category)
+                                        } else if (Categories.assign(context, listOf(contact.id), category) > 0) {
+                                            Toast.makeText(context, "SIM contacts can't have categories", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text("Tap to add or remove.", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(6.dp))
                     }
                 }
-                Text("Tap to add or remove.", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(6.dp))
             }
         }
     }

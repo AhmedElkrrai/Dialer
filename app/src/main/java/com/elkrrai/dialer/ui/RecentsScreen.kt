@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -182,7 +180,9 @@ fun RecentsScreen(
         }
         when {
             log is History.NoAccess -> Hint("Allow the Phone permission to see your call history.")
-            log is History.Loaded && shown.isEmpty() -> Hint(if (query.isNotEmpty()) "No matches." else if (missedOnly) "No missed calls." else "No calls yet.")
+            // Rows wait for the contacts too, so they don't show up as numbers and then change.
+            log is History.Loading || book is BookState.Loading -> RecentsPlaceholder()
+            shown.isEmpty() -> Hint(if (query.isNotEmpty()) "No matches." else if (missedOnly) "No missed calls." else "No calls yet.")
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 var section = ""
                 shown.forEach { call ->
@@ -295,41 +295,15 @@ private fun CallRow(
                     Text(call.number, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 66.dp))
                 }
                 if (callable) {
-                    val whatsApp = rememberWhatsApp(call.number)
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (whatsApp == null) {
-                            Action("Call", Icons.Phone, onCall, Modifier.weight(1.4f), primary = true)
-                            Action("Text", Icons.Message, onText, Modifier.weight(1f))
-                            Action("Info", Icons.User, onInfo, Modifier.weight(1f))
-                        } else {
-                            // Four don't fit side by side with their labels, so the lesser three stack.
-                            Action("Call", Icons.Phone, onCall, Modifier.weight(1.5f).height(52.dp), primary = true)
-                            StackedAction("WhatsApp", Icons.WhatsApp, whatsApp, Modifier.weight(1f), Green)
-                            StackedAction("Text", Icons.Message, onText, Modifier.weight(1f))
-                            StackedAction("Info", Icons.User, onInfo, Modifier.weight(1f))
-                        }
+                        Action("Call", Icons.Phone, onCall, Modifier.weight(1.4f), primary = true)
+                        Action("Text", Icons.Message, onText, Modifier.weight(1f))
+                        Action("Info", Icons.User, onInfo, Modifier.weight(1f))
                     }
                     BlockLink(blocked, onClick = if (blocked) onUnblock else onBlock)
                 }
             }
         }
-    }
-}
-
-/** A narrow button of an open row: the icon above its label. */
-@Composable
-private fun StackedAction(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier, accent: Color? = null) {
-    Column(
-        modifier
-            .height(52.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(accent?.copy(alpha = 0.12f) ?: Glass)
-            .clickable(onClick = onClick),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = accent ?: Ink)
-        Text(label, color = accent ?: Ink, fontSize = 11.sp, maxLines = 1)
     }
 }
 

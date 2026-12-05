@@ -118,10 +118,8 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
     val contacts = (book as? BookState.Loaded)?.contacts.orEmpty()
     // A renamed or removed category leaves its chip behind; fall back to everyone.
     val activeFilter = filter.takeIf { f -> categories.any { it.name == f } } ?: ALL
-    val shown = contacts.filter { contact ->
-        val inFilter = activeFilter == ALL || activeFilter.lowercase() in contact.groups
-        inFilter && contact.matches(query)
-    }
+    val inFilter = contacts.filter { activeFilter == ALL || activeFilter.lowercase() in it.groups }
+    val shown = inFilter.filter { it.matches(query) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -143,7 +141,8 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
                 IconSquare(Icons.Plus, "Add contact") { addNewContact(context) }
             }
         }
-        SearchField(query, { query = it }, "Search ${contacts.size} contacts", Modifier.padding(top = 8.dp))
+        val counted = if (inFilter.size == 1) "1 contact" else "${inFilter.size} contacts"
+        SearchField(query, { query = it }, "Search $counted", Modifier.padding(top = 8.dp))
         Row(
             Modifier.padding(vertical = 10.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -187,6 +186,8 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
                                 ContactRow(
                                     contact = contact,
                                     categories = categories.filter { it.holds(contact.groups) },
+                                    // Under one category, every row would repeat its name.
+                                    showSubtitle = activeFilter == ALL,
                                     open = !selecting && openId == contact.id,
                                     selecting = selecting,
                                     selected = contact.id in selected,
@@ -262,6 +263,7 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
 private fun ContactRow(
     contact: Contact,
     categories: List<Category>,
+    showSubtitle: Boolean,
     open: Boolean,
     selecting: Boolean,
     selected: Boolean,
@@ -302,11 +304,13 @@ private fun ContactRow(
                         contact.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    // Without a category the number is more useful than an empty line.
-                    Text(
-                        categories.joinToString(" · ") { it.name }.ifEmpty { contact.numbers.first().number },
-                        color = style.ring, fontSize = 13.sp, maxLines = 1,
-                    )
+                    if (showSubtitle) {
+                        // Without a category the number is more useful than an empty line.
+                        Text(
+                            categories.joinToString(" · ") { it.name }.ifEmpty { contact.numbers.first().number },
+                            color = style.ring, fontSize = 13.sp, maxLines = 1,
+                        )
+                    }
                 }
                 if (selecting) {
                     Icon(
@@ -335,23 +339,39 @@ private fun ContactRow(
     }
 }
 
-/** A number with its own call and text buttons. */
+/**
+ * "+20 10…" the way it is dialled at home, "010…". Only for show: calls and messages use the
+ * number as it is saved.
+ */
+private fun homeForm(number: String): String {
+    val compact = number.filterNot { it == ' ' || it == '-' }
+    return if (compact.startsWith("+20")) "0" + compact.drop(3).removePrefix("0") else number
+}
+
+/**
+ * A number with its own call and text buttons. The contact page also offers WhatsApp, drops the
+ * country code and leaves out the "Mobile" that nearly every number would say.
+ */
 @Composable
-fun NumberLine(phone: PhoneNumber, whatsApp: Boolean = false, onCall: (String) -> Unit) {
+fun NumberLine(phone: PhoneNumber, onContactPage: Boolean = false, onCall: (String) -> Unit) {
     val context = LocalContext.current
+    val mobile = ContactsContract.CommonDataKinds.Phone
+        .getTypeLabel(context.resources, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE, "")
+        .toString()
+    val detail = listOfNotNull(
+        phone.label.takeUnless { onContactPage && it == mobile },
+        "default".takeIf { phone.isDefault },
+    ).joinToString(" · ")
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(start = 6.dp)) {
-            Text(phone.number, fontSize = 15.sp)
-            Text(
-                if (phone.isDefault) "${phone.label} · default" else phone.label,
-                color = Dim, fontSize = 12.sp,
-            )
+            Text(if (onContactPage) homeForm(phone.number) else phone.number, fontSize = 15.sp)
+            if (detail.isNotEmpty()) Text(detail, color = Dim, fontSize = 12.sp)
         }
-        if (whatsApp) WhatsAppSquare(phone.number)
+        if (onContactPage) WhatsAppSquare(phone.number)
         IconSquare(Icons.Message, "Text ${phone.number}") { sendText(context, phone.number) }
         IconSquare(Icons.Phone, "Call ${phone.number}", selected = true) { onCall(phone.number) }
     }

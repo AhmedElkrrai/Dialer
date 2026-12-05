@@ -73,7 +73,7 @@ These are the design mockups the app was built from, not screenshots. Names and 
 
 **WhatsApp**
 
-- A button on each number of a contact, and on an opened call in Recents, goes straight to the WhatsApp chat. Unsaved numbers don't need to be added first.
+- A button on each number of a contact goes straight to the WhatsApp chat.
 - Local numbers get the SIM's country code. The button appears only if WhatsApp is installed.
 
 **Avatars**
