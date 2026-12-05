@@ -2,6 +2,7 @@
 
 package com.elkrrai.dialer.call
 
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.telecom.Call
@@ -27,6 +28,16 @@ data class CallUi(
     val durationMs: Long = 0L,
     /** Wall-clock time the call began, the same moment the phone's call log records. */
     val startedAt: Long = 0L,
+    /** Several people merged into one call. It has no number of its own. */
+    val conference: Boolean = false,
+)
+
+/** Someone inside a conference, with what the network lets you do with them. */
+data class Participant(
+    val id: Int,
+    val number: String,
+    val canTalkPrivately: Boolean,
+    val canRemove: Boolean,
 )
 
 data class AudioUi(
@@ -42,6 +53,14 @@ data class CallsState(
     val waiting: CallUi? = null,
     /** Another call parked on hold behind [call]. */
     val held: CallUi? = null,
+    /** Who is in [call] when it is a conference. Some networks don't say. */
+    val people: List<Participant> = emptyList(),
+    /** The numbers in [held] when that one is a conference. */
+    val heldPeople: List<String> = emptyList(),
+    /** [call] and [held] can be merged. */
+    val canMerge: Boolean = false,
+    /** A merge was just asked for and didn't happen. */
+    val mergeFailed: Boolean = false,
 )
 
 /** Single source of truth for calls. All Telecom callbacks arrive on the main thread. */
@@ -55,6 +74,19 @@ object CallManager {
     private val closeEnded = Runnable { dismissEnded() }
     private var service: DialerInCallService? = null
     private var writingNote = false
+    private var merging: Merge? = null
+    /** The screen last showed a conference, so its end is shown as one too. */
+    private var inConference = false
+    private val checkMerge = Runnable { checkMerged() }
+    private val hideMergeFailure = Runnable { _state.update { it.copy(mergeFailed = false) } }
+
+    /** A merge that has been asked for, and how many people the two calls held then. */
+    private class Merge(val first: Call, val second: Call, val children: Int)
+
+    /** How long the network gets to merge before it counts as refused. */
+    private const val MERGE_WAIT_MS = 10_000L
+    private const val MERGE_FAILURE_MS = 6000L
+    private const val EVENT_MERGE_FAILED = "android.telecom.event.CALL_MERGE_FAILED"
 
     /** How long the screen of an answered call stays, leaving time to reach for the note button. */
     private const val ENDED_MS = 6000L
@@ -70,6 +102,16 @@ object CallManager {
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) = publish()
+
+        override fun onParentChanged(call: Call, parent: Call?) = publish()
+
+        override fun onChildrenChanged(call: Call, children: List<Call>) = publish()
+
+        override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: List<Call>) = publish()
+
+        override fun onConnectionEvent(call: Call, event: String, extras: Bundle?) {
+            if (event == EVENT_MERGE_FAILED) mergeFailed()
+        }
     }
 
     fun attach(inCallService: DialerInCallService) {
@@ -142,6 +184,27 @@ object CallManager {
         heldCall()?.unhold()
     }
 
+    /** Joins the current call and the held one. */
+    fun merge() {
+        val request = mergeRequest() ?: return
+        val active = primary() ?: return
+        val other = heldCall() ?: return
+        clearMergeFailure()
+        merging = Merge(active, other, active.children.size + other.children.size)
+        request()
+        handler.removeCallbacks(checkMerge)
+        handler.postDelayed(checkMerge, MERGE_WAIT_MS)
+    }
+
+    /** Takes one person out of the conference to talk alone, leaving the others on hold. */
+    fun talkPrivately(id: Int) {
+        participant(id)?.splitFromConference()
+    }
+
+    fun removeFromConference(id: Int) {
+        participant(id)?.disconnect()
+    }
+
     fun toggleMute() {
         service?.setMuted(!_state.value.audio.muted)
     }
@@ -181,7 +244,8 @@ object CallManager {
         val meta = calls[call] ?: return
         if (state == Call.STATE_ACTIVE && meta.connectedAt == 0L) {
             meta.connectedAt = connectTime(call)
-            if (!meta.incoming) service?.vibrateAnswered()
+            // Merging is not someone answering.
+            if (!meta.incoming && !isConference(call)) service?.vibrateAnswered()
             talked(call)
         }
         if (state == Call.STATE_SELECT_PHONE_ACCOUNT) selectFirstAccount(call)
@@ -210,7 +274,7 @@ object CallManager {
      * The call that owns the screen: the one being placed or talked on, then a held one. A
      * ringing call takes the screen only when there is nothing else, otherwise it's a banner.
      */
-    private fun primary(): Call? = calls.keys.minByOrNull {
+    private fun primary(): Call? = ownCalls().minByOrNull {
         when (it.state) {
             Call.STATE_SELECT_PHONE_ACCOUNT, Call.STATE_CONNECTING, Call.STATE_DIALING -> 0
             Call.STATE_ACTIVE -> 1
@@ -220,24 +284,88 @@ object CallManager {
         }
     }
 
+    /** The calls that stand on their own. People inside a conference are reached through it. */
+    private fun ownCalls(): List<Call> = calls.keys.filter { it.parent == null }
+
     private fun waitingCall(): Call? {
         val primary = primary()
-        return calls.keys.firstOrNull { it !== primary && it.state == Call.STATE_RINGING }
+        return ownCalls().firstOrNull { it !== primary && it.state == Call.STATE_RINGING }
     }
 
     private fun heldCall(): Call? {
         val primary = primary()
-        return calls.keys.firstOrNull { it !== primary && it.state == Call.STATE_HOLDING }
+        return ownCalls().firstOrNull { it !== primary && it.state == Call.STATE_HOLDING }
+    }
+
+    private fun isConference(call: Call): Boolean =
+        call.details.hasProperty(Call.Details.PROPERTY_CONFERENCE) || call.children.isNotEmpty()
+
+    private fun participant(id: Int): Call? =
+        calls.keys.firstOrNull { it.parent != null && System.identityHashCode(it) == id }
+
+    private fun participants(conference: Call): List<Participant> = conference.children.map {
+        Participant(
+            id = System.identityHashCode(it),
+            number = numberOf(it),
+            canTalkPrivately = it.details.can(Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE),
+            canRemove = it.details.can(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE),
+        )
+    }
+
+    /**
+     * How to merge the current call with the held one, or null if that can't be done yet. Networks
+     * offer it in two ways: naming the call to join, or simply "merge" on one of the two.
+     */
+    private fun mergeRequest(): (() -> Unit)? {
+        val active = primary()?.takeIf { it.state == Call.STATE_ACTIVE } ?: return null
+        val other = heldCall() ?: return null
+        return when {
+            other in active.conferenceableCalls -> ({ active.conference(other) })
+            active in other.conferenceableCalls -> ({ other.conference(active) })
+            active.details.can(Call.Details.CAPABILITY_MERGE_CONFERENCE) -> ({ active.mergeConference() })
+            other.details.can(Call.Details.CAPABILITY_MERGE_CONFERENCE) -> ({ other.mergeConference() })
+            else -> null
+        }
+    }
+
+    /** Nothing says when a merge is refused on every network, so the calls are looked at again. */
+    private fun checkMerged() {
+        val merge = merging ?: return
+        merging = null
+        val first = merge.first
+        val second = merge.second
+        val unchanged = first in calls && second in calls && first.parent == null && second.parent == null &&
+            first.children.size + second.children.size == merge.children
+        if (unchanged) mergeFailed()
+    }
+
+    private fun mergeFailed() {
+        handler.removeCallbacks(checkMerge)
+        merging = null
+        _state.update { it.copy(mergeFailed = true) }
+        handler.removeCallbacks(hideMergeFailure)
+        handler.postDelayed(hideMergeFailure, MERGE_FAILURE_MS)
+    }
+
+    private fun clearMergeFailure() {
+        handler.removeCallbacks(hideMergeFailure)
+        _state.update { it.copy(mergeFailed = false) }
     }
 
     private fun publish() {
         val call = primary() ?: return
         val ui = describe(call) ?: return
+        val held = heldCall()
+        // Not while the calls are closing, when a conference comes apart on its way out.
+        if (call.state == Call.STATE_ACTIVE || call.state == Call.STATE_HOLDING) inConference = ui.conference
         _state.update {
             it.copy(
                 call = ui,
                 waiting = waitingCall()?.let(::describe),
-                held = heldCall()?.let(::describe),
+                held = held?.let(::describe),
+                people = participants(call),
+                heldPeople = held?.children?.map(::numberOf).orEmpty(),
+                canMerge = mergeRequest() != null,
             )
         }
         service?.onCallsChanged(ui)
@@ -252,22 +380,31 @@ object CallManager {
             Call.STATE_DISCONNECTING, Call.STATE_DISCONNECTED -> Phase.ENDING
             else -> Phase.DIALING
         }
+        val conference = isConference(call)
+        // A conference has been going on since its first person answered.
+        val since = call.children.mapNotNull { calls[it]?.connectedAt?.takeIf { at -> at > 0 } }.minOrNull()
         return CallUi(
-            number = numberOf(call),
+            number = if (conference) "" else numberOf(call),
             phase = phase,
             incoming = meta.incoming,
-            connectedAt = meta.connectedAt,
+            connectedAt = since ?: meta.connectedAt,
             canHold = call.details.can(Call.Details.CAPABILITY_HOLD),
             startedAt = meta.startedAt,
+            conference = conference,
         )
     }
 
     private fun showEnded(call: Call, meta: Meta) {
         val answered = meta.connectedAt > 0
         val code = call.details.disconnectCause?.code ?: DisconnectCause.UNKNOWN
+        val conference = inConference || isConference(call)
+        inConference = false
+        handler.removeCallbacks(checkMerge)
+        merging = null
+        clearMergeFailure()
         // An incoming call that was never answered needs no end screen.
         if (meta.incoming && !answered) {
-            _state.update { it.copy(call = null, waiting = null, held = null) }
+            _state.update { CallsState(audio = it.audio) }
             return
         }
         val reason = when {
@@ -280,7 +417,8 @@ object CallManager {
             else -> "Not answered"
         }
         val ui = CallUi(
-            number = numberOf(call),
+            number = if (conference) "" else numberOf(call),
+            conference = conference,
             phase = Phase.ENDED,
             incoming = meta.incoming,
             connectedAt = meta.connectedAt,
@@ -288,7 +426,7 @@ object CallManager {
             durationMs = if (answered) System.currentTimeMillis() - meta.connectedAt else 0L,
             startedAt = meta.startedAt,
         )
-        _state.update { it.copy(call = ui, waiting = null, held = null) }
+        _state.update { CallsState(call = ui, audio = it.audio) }
         // Failures stay on screen so they can be read and retried.
         when {
             writingNote -> Unit

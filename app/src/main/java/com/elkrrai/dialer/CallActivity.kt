@@ -21,6 +21,8 @@ import com.elkrrai.dialer.data.ContactInfo
 import com.elkrrai.dialer.data.Contacts
 import com.elkrrai.dialer.ui.CONTACTS_TAB
 import com.elkrrai.dialer.ui.CallScreen
+import com.elkrrai.dialer.ui.ConferencePerson
+import com.elkrrai.dialer.ui.conferenceName
 import com.elkrrai.dialer.ui.DialerTheme
 
 /** Hosts the call screens, over the lock screen too. */
@@ -62,8 +64,19 @@ class CallActivity : ComponentActivity() {
                     value = contact?.id?.let { Categories.memberships(this@CallActivity)[it] }.orEmpty()
                 }
 
+                val people by produceState(emptyList<ConferencePerson>(), state.people) {
+                    value = state.people.map { ConferencePerson(it, Contacts.byNumber(this@CallActivity, it.number)) }
+                }
+
                 val waitingName = callerName(state.waiting?.number)
-                val heldName = callerName(state.held?.number)
+                val heldCaller = callerName(state.held?.number)
+                val heldNames by produceState(emptyList<String>(), state.heldPeople) {
+                    value = state.heldPeople.map {
+                        Contacts.byNumber(this@CallActivity, it)?.name?.takeIf { name -> name.isNotBlank() }
+                            ?: it.ifEmpty { "Private number" }
+                    }
+                }
+                val heldName = if (state.held?.conference == true) conferenceName(heldNames) else heldCaller
 
                 LaunchedEffect(call == null) {
                     if (call == null) finishAndRemoveTask()
@@ -81,6 +94,7 @@ class CallActivity : ComponentActivity() {
                     state, contact,
                     category = categories.firstOrNull { it.holds(groups) },
                     numbers = numbers,
+                    people = people,
                     waitingName = waitingName,
                     heldName = heldName,
                     onCallAgain = { Phone.place(this, it) },

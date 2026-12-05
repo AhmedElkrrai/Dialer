@@ -152,7 +152,9 @@ class DialerInCallService : InCallService() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(title)
-            .setContentText(call.number.ifEmpty { "Private number" })
+            .setContentText(
+                if (call.conference) "Conference call" else call.number.ifEmpty { "Private number" }
+            )
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)

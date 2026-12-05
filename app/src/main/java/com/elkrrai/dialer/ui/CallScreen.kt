@@ -82,6 +82,8 @@ fun CallScreen(
     category: Category?,
     /** Every number of the caller, for the notes of earlier calls. */
     numbers: List<String>,
+    /** Who is in the call, when it is a conference. */
+    people: List<ConferencePerson>,
     /** Names for the waiting and held calls, if there are any. */
     waitingName: String,
     heldName: String,
@@ -103,7 +105,18 @@ fun CallScreen(
         label = "state colour",
     )
     val number = call.number.ifEmpty { "Private number" }
-    val name = contact?.name?.takeIf { it.isNotBlank() } ?: number
+    val name = if (call.conference) {
+        conferenceName(people.map { it.name })
+    } else {
+        contact?.name?.takeIf { it.isNotBlank() } ?: number
+    }
+    var managing by remember { mutableStateOf(false) }
+    // Only offered if the network lets something be done with at least one of them.
+    val manageable = call.conference && people.any { it.participant.canTalkPrivately || it.participant.canRemove }
+    // A second caller must not be hidden behind the sheet, and it ends with the conference.
+    LaunchedEffect(state.waiting != null, manageable) {
+        if (state.waiting != null || !manageable) managing = false
+    }
     var keypadOpen by remember { mutableStateOf(false) }
     val inCall = call.phase == Phase.DIALING || call.phase == Phase.ACTIVE || call.phase == Phase.HOLDING
     val showKeypad = keypadOpen && inCall
@@ -149,7 +162,10 @@ fun CallScreen(
             Spacer(Modifier.height(12.dp))
         }
         StatusPill(call, color)
-        if (state.held != null) HeldStrip(heldName)
+        if (state.held != null) {
+            HeldStrip(heldName, canMerge = state.canMerge && state.waiting == null)
+            if (state.mergeFailed) MergeFailed()
+        }
 
         if (showKeypad) {
             Spacer(Modifier.weight(1f))
@@ -159,7 +175,9 @@ fun CallScreen(
             // The avatar takes whatever height is left, so short screens never clip the buttons.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 // With the second-call banner up there may be no room worth drawing in.
-                if (maxHeight >= 72.dp) {
+                if (maxHeight >= 72.dp && call.conference && people.isNotEmpty()) {
+                    ConferenceFaces(people, color, diameter = minOf(maxHeight, maxWidth / 2.4f, 130.dp))
+                } else if (maxHeight >= 72.dp) {
                     Halo(
                         name, contact?.photoUri, color,
                         pulsing = call.phase == Phase.INCOMING || call.phase == Phase.DIALING,
@@ -177,10 +195,11 @@ fun CallScreen(
             if (category != null) {
                 Text(category.name, color = categoryStyle(category).ring, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (name != number) Text(number, color = Dim, fontSize = 15.sp)
+            if (!call.conference && name != number) Text(number, color = Dim, fontSize = 15.sp)
             if (call.phase == Phase.ACTIVE || call.phase == Phase.HOLDING) {
                 CallTimer(call.connectedAt, color)
-                if (call.phase == Phase.ACTIVE && state.waiting == null) Wave(color)
+                if (call.phase == Phase.ACTIVE && state.waiting == null && !call.conference) Wave(color)
+                if (manageable && state.waiting == null) ManageButton { managing = true }
             }
             if (call.phase == Phase.ENDED) {
                 val detail = if (call.durationMs > 0) formatDuration(call.durationMs) else "Not answered"
@@ -214,7 +233,10 @@ fun CallScreen(
             inCall -> {
                 Controls(state, call, showKeypad, onKeypad = { keypadOpen = !keypadOpen }, onContacts = onOpenContacts)
                 Spacer(Modifier.height(16.dp))
-                PillButton("End call", CallManager::hangUp, icon = Icons.Phone, brush = StopBrush, contentColor = Color.White)
+                PillButton(
+                    if (call.conference) "End for everyone" else "End call", CallManager::hangUp,
+                    icon = Icons.Phone, brush = StopBrush, contentColor = Color.White,
+                )
             }
 
             call.phase == Phase.ENDED -> {
@@ -234,6 +256,8 @@ fun CallScreen(
         }
     }
 
+    if (managing) PeopleSheet(people, onDismiss = { managing = false })
+
     draft?.let { open ->
         NoteSheet(open, onChange = { draft = open.copy(text = it) }, onClose = { draft = null })
     }
@@ -246,7 +270,7 @@ private fun StatusPill(call: CallUi, color: Color) {
         Phase.INCOMING -> "INCOMING CALL"
         Phase.DIALING -> "CALLING…"
         // For an incoming call you answered yourself, the same green badge confirms it connected.
-        Phase.ACTIVE -> "ANSWERED"
+        Phase.ACTIVE -> if (call.conference) "CONFERENCE" else "ANSWERED"
         Phase.HOLDING -> "ON HOLD"
         Phase.ENDING -> "ENDING…"
         Phase.ENDED -> call.endReason.uppercase()
@@ -304,8 +328,9 @@ private fun WaitingBanner(name: String) {
     }
 }
 
+/** The tap on the strip swaps the calls, as before; merging takes its own button. */
 @Composable
-private fun HeldStrip(name: String) {
+private fun HeldStrip(name: String, canMerge: Boolean) {
     Row(
         Modifier
             .padding(top = 10.dp)
@@ -317,9 +342,20 @@ private fun HeldStrip(name: String) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "On hold: $name", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            "On hold: $name", fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 10.dp),
         )
+        if (canMerge) {
+            Text(
+                "Merge", color = Bg, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                modifier = Modifier
+                    .padding(end = 14.dp)
+                    .clip(CircleShape)
+                    .background(Cyan)
+                    .clickable(onClick = CallManager::merge)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+            )
+        }
         Text("Swap", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }

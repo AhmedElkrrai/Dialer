@@ -38,6 +38,7 @@ These are the design mockups the app was built from, not screenshots. Names and 
 - Colour-coded states: amber while calling, green with a short vibration when answered, red when ended, with a Call again button.
 - Mute, in-call keypad, speaker, Bluetooth, hold and contacts during a call.
 - Second incoming call: decline it, or hold the current one and answer, then swap between them.
+- Conference calls: merge the two, see who is in, talk to one person alone or remove them, where the network allows it.
 
 **Contacts and lists**
 
@@ -138,7 +139,7 @@ The release build is signed with the debug key, which suits personal use. Use yo
 - Not tested across different devices and Android versions.
 - The interface is in English only.
 - There is no export or backup yet. Uninstalling removes the app's own call history, call notes, reminders, avatar choices, blocked numbers and quiet hours settings.
-- No conference calls.
+- Conference calls depend on the mobile network, which may refuse to merge.
 - Reminders can arrive a few minutes late on newer Android versions, and battery savers may delay them.
 
 As your default phone app it handles all your calls, so use it at your own risk.
