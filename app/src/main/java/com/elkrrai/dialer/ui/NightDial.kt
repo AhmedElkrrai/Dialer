@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -176,6 +178,152 @@ fun NightDialSheet(start: Int, end: Int, onSave: (start: Int, end: Int) -> Unit,
     }
 }
 
+/** Bottom sheet that sets one time of day on the same 24 hour ring, for a reminder. */
+@Composable
+fun TimeDialSheet(start: Int, onSave: (minutes: Int) -> Unit, onDismiss: () -> Unit) {
+    var minutes by rememberSaveable { mutableIntStateOf(start) }
+    val context = LocalContext.current
+    val today = Calendar.getInstance()
+    val now = today.get(Calendar.HOUR_OF_DAY) * 60 + today.get(Calendar.MINUTE)
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            val shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(Brush.verticalGradient(listOf(Color(0xFF171A38), Color(0xFF0C0E20))))
+                    .border(1.dp, Amber.copy(alpha = 0.47f), shape)
+                    // Keeps taps on the sheet from reaching the dismiss layer behind it.
+                    .clickable(remember { MutableInteractionSource() }, indication = null) {}
+                    .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .padding(bottom = 12.dp)
+                        .size(width = 42.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x30FFFFFF)),
+                )
+                Text("Remind me at", color = Dim, fontSize = 13.sp)
+                TimeDial(now, minutes, onChange = { minutes = it }, modifier = Modifier.padding(top = 8.dp))
+                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val button = RoundedCornerShape(18.dp)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(button)
+                            .background(Color(0x10FFFFFF))
+                            .clickable(onClick = onDismiss)
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Cancel", fontSize = 14.sp)
+                    }
+                    Box(
+                        Modifier
+                            .weight(2f)
+                            .softGlow(Amber, 18.dp)
+                            .clip(button)
+                            .background(Amber)
+                            .clickable { onSave(minutes) }
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val day = if (minutes > now) "today" else "tomorrow"
+                        Text(
+                            "Set for $day ${minutesText(context, minutes)}",
+                            color = OnNote, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One handle to drag. The lit arc runs from now to the chosen time. */
+@Composable
+private fun TimeDial(now: Int, chosen: Int, onChange: (Int) -> Unit, modifier: Modifier) {
+    val current by rememberUpdatedState(chosen)
+    val change by rememberUpdatedState(onChange)
+    val bell = rememberVectorPainter(Icons.Bell)
+    val measurer = rememberTextMeasurer()
+    val context = LocalContext.current
+    val wait = (chosen - now + DAY) % DAY
+
+    Box(modifier.size(DialSize), contentAlignment = Alignment.Center) {
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val middle = Offset(size.width / 2f, size.height / 2f)
+                    val handleAt = ringPoint(middle, RingRadius.toPx(), current.toFloat())
+                    // Only the handle can be dragged, so a stray touch changes nothing.
+                    if ((down.position - handleAt).getDistance() > 36.dp.toPx()) return@awaitEachGesture
+                    down.consume()
+                    while (true) {
+                        val move = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!move.pressed) break
+                        change(minutesAt(move.position - middle))
+                        move.consume()
+                    }
+                }
+            },
+        ) {
+            val radius = RingRadius.toPx()
+            drawCircle(Glass, radius, style = Stroke(32.dp.toPx()))
+            drawArc(
+                Amber,
+                startAngle = now / 4f - 90f,
+                sweepAngle = wait / 4f,
+                useCenter = false,
+                topLeft = Offset(center.x - radius, center.y - radius),
+                size = Size(radius * 2, radius * 2),
+                alpha = 0.45f,
+                style = Stroke(30.dp.toPx(), cap = StrokeCap.Round),
+            )
+            dialMarks(measurer)
+            handle(ringPoint(center, radius, chosen.toFloat()), bell, Amber, Color(0xFFE08A00))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(minutesText(context, chosen), fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 1)
+            val hours = wait / 60
+            val rest = wait % 60
+            val ahead = listOfNotNull(
+                "$hours h".takeIf { hours > 0 },
+                "$rest min".takeIf { rest > 0 },
+            ).joinToString(" ")
+            Text(if (ahead.isEmpty()) "in a day" else "in $ahead", color = Amber, fontSize = 12.sp)
+        }
+    }
+}
+
+/** The quarter hour ticks and the four times written round the inside of a dial. */
+private fun DrawScope.dialMarks(measurer: TextMeasurer) {
+    // A tick every quarter hour, longer on the hour.
+    for (tick in 0 until DAY / STEP) {
+        val onHour = tick % 4 == 0
+        val minutes = (tick * STEP).toFloat()
+        drawLine(
+            Color.White.copy(alpha = if (onHour) 0.33f else 0.13f),
+            ringPoint(center, 86.dp.toPx(), minutes),
+            ringPoint(center, (if (onHour) 79 else 82).dp.toPx(), minutes),
+            strokeWidth = 1.dp.toPx(),
+        )
+    }
+    val tickStyle = TextStyle(color = Dim, fontSize = 11.sp)
+    label(measurer.measure("12 AM", tickStyle), 0f, 64.dp)
+    label(measurer.measure("6 AM", tickStyle), 6f, 55.dp)
+    label(measurer.measure("12 PM", tickStyle), 12f, 64.dp)
+    label(measurer.measure("6 PM", tickStyle), 18f, 55.dp)
+}
+
 /** Glow around a wide rounded button, where the round [glow] would not reach the ends. */
 private fun Modifier.softGlow(color: Color, corner: Dp): Modifier = drawBehind {
     for (layer in 1..4) {
@@ -287,22 +435,7 @@ private fun NightDial(from: Int, to: Int, onFrom: (Int) -> Unit, onTo: (Int) -> 
             arc(violet, 38.dp, 0.18f)
             arc(Brush.linearGradient(listOf(Moon, Violet, Amber), start = first, end = last), 30.dp)
 
-            // A tick every quarter hour, longer on the hour.
-            for (tick in 0 until DAY / STEP) {
-                val onHour = tick % 4 == 0
-                val minutes = (tick * STEP).toFloat()
-                drawLine(
-                    Color.White.copy(alpha = if (onHour) 0.33f else 0.13f),
-                    ringPoint(center, 86.dp.toPx(), minutes),
-                    ringPoint(center, (if (onHour) 79 else 82).dp.toPx(), minutes),
-                    strokeWidth = 1.dp.toPx(),
-                )
-            }
-            val tickStyle = TextStyle(color = Dim, fontSize = 11.sp)
-            label(measurer.measure("12 AM", tickStyle), 0f, 64.dp)
-            label(measurer.measure("6 AM", tickStyle), 6f, 55.dp)
-            label(measurer.measure("12 PM", tickStyle), 12f, 64.dp)
-            label(measurer.measure("6 PM", tickStyle), 18f, 55.dp)
+            dialMarks(measurer)
 
             handle(first, moon, Violet, Color(0xFF6C3CF0))
             handle(last, sun, Amber, Color(0xFFE08A00))

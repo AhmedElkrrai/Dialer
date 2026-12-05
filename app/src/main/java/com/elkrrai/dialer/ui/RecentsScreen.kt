@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +57,8 @@ import com.elkrrai.dialer.data.ScreenedCall
 import com.elkrrai.dialer.data.Search
 import com.elkrrai.dialer.data.RecentCall
 import com.elkrrai.dialer.data.RecentCalls
+import com.elkrrai.dialer.data.Reminder
+import com.elkrrai.dialer.data.Reminders
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,6 +81,7 @@ fun RecentsScreen(
     onOpenNumber: (String) -> Unit,
     onOpenQuiet: () -> Unit,
     onOpenBlocked: () -> Unit,
+    onOpenReminders: () -> Unit,
 ) {
     val context = LocalContext.current
     val quiet = rememberQuietWindow()
@@ -85,6 +89,9 @@ fun RecentsScreen(
     val blocking by Blocking.settings.collectAsState()
     // The number waiting for the user to confirm that it should be blocked.
     var toBlock by rememberSaveable { mutableStateOf<String?>(null) }
+    val reminders by Reminders.list.collectAsState()
+    // The log id of the row a reminder is being set from.
+    var toRemind by rememberSaveable { mutableLongStateOf(-1L) }
     var changes by remember { mutableIntStateOf(0) }
     DisposableEffect(refreshKey) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -119,6 +126,14 @@ fun RecentsScreen(
             Search.matches(query, contactFor(it)?.name ?: it.loggedName.orEmpty(), listOf(it.number))
     }
     val unseen = calls.sumOf { it.unseen }
+    // Each reminder is marked once, on the newest row of its number.
+    val reminderRows = shown
+        .distinctBy { ContactBook.numberKey(it.number) }
+        .mapNotNull { call ->
+            val key = ContactBook.numberKey(call.number)
+            reminders.firstOrNull { it.key == key }?.let { call.id to it }
+        }
+        .toMap()
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -173,6 +188,7 @@ fun RecentsScreen(
                 if (silenced > 0) Text("$silenced silenced", fontSize = 12.sp)
             }
         }
+        if (reminders.isNotEmpty()) ReminderStrip(reminders, onOpenReminders)
         if (searching) SearchField(query, { query = it }, "Search name or number", Modifier.padding(top = 8.dp))
         Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip("All", selected = !missedOnly) { missedOnly = false }
@@ -210,6 +226,9 @@ fun RecentsScreen(
                             blocked = blocking.holds(call.number),
                             onBlock = { toBlock = call.number },
                             onUnblock = { Blocking.unblock(listOf(call.number)) },
+                            reminder = reminders.firstOrNull { it.key == ContactBook.numberKey(call.number) },
+                            marked = call.id in reminderRows,
+                            onRemind = { toRemind = call.id },
                             onInfo = {
                                 if (contact != null) onOpenContact(contact.id) else onOpenNumber(call.number)
                             },
@@ -218,6 +237,19 @@ fun RecentsScreen(
                 }
             }
         }
+    }
+
+    calls.firstOrNull { it.id == toRemind }?.let { call ->
+        val name = byNumber[ContactBook.numberKey(call.number)]?.name?.takeIf { it.isNotBlank() }
+        // A reminder that already exists keeps the call it was set for.
+        val existing = reminders.firstOrNull { it.key == ContactBook.numberKey(call.number) }
+        ReminderSheet(
+            name ?: call.number,
+            call.number,
+            callAt = existing?.callAt ?: call.time,
+            declined = existing?.declined ?: (call.kind == CallKind.DECLINED),
+            onDone = { toRemind = -1L },
+        )
     }
 
     toBlock?.let { number ->
@@ -246,6 +278,11 @@ private fun CallRow(
     blocked: Boolean,
     onBlock: () -> Unit,
     onUnblock: () -> Unit,
+    /** The reminder waiting for this number, if any. */
+    reminder: Reminder?,
+    /** Whether this is the row that shows the reminder's time while closed. */
+    marked: Boolean,
+    onRemind: () -> Unit,
     onInfo: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -286,7 +323,13 @@ private fun CallRow(
                         name, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (call.unseen > 0) FontWeight.Bold else FontWeight.SemiBold,
                     )
-                    KindLine(call, screened)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        KindLine(call, screened)
+                        if (marked && reminder != null) {
+                            Icon(Icons.Bell, contentDescription = "Reminder", Modifier.padding(start = 8.dp, end = 3.dp).size(12.dp), tint = Amber)
+                            Text(shortWhen(context, reminder.dueAt), color = Amber, fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
                 }
                 Text(timeLabel(context, call.time), color = Dim, fontSize = 12.sp)
             }
@@ -300,32 +343,46 @@ private fun CallRow(
                         Action("Text", Icons.Message, onText, Modifier.weight(1f))
                         Action("Info", Icons.User, onInfo, Modifier.weight(1f))
                     }
-                    BlockLink(blocked, onClick = if (blocked) onUnblock else onBlock)
+                    val missed = call.kind == CallKind.MISSED || call.kind == CallKind.DECLINED
+                    val onBlockLink = if (blocked) onUnblock else onBlock
+                    if (missed || reminder != null) {
+                        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            QuietLink(
+                                if (reminder == null) "Remind me" else "Reminder ${shortWhen(context, reminder.dueAt)}",
+                                Icons.Bell, Amber, onRemind,
+                                Modifier.weight(1f).clip(CircleShape).background(Amber.copy(alpha = 0.1f)),
+                            )
+                            QuietLink(
+                                if (blocked) "Unblock" else "Block", Icons.Ban, if (blocked) Dim else Red,
+                                onBlockLink, Modifier.weight(1f),
+                            )
+                        }
+                    } else {
+                        QuietLink(
+                            if (blocked) "Unblock this number" else "Block this number",
+                            Icons.Ban, if (blocked) Dim else Red, onBlockLink,
+                            Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/** The quiet line under a row's buttons that blocks its number, or takes the block back. */
+/** A quiet link under a row's buttons: blocking its number, or asking to be reminded. */
 @Composable
-private fun BlockLink(blocked: Boolean, onClick: () -> Unit) {
-    val color = if (blocked) Dim else Red
+private fun QuietLink(label: String, icon: ImageVector, color: Color, onClick: () -> Unit, modifier: Modifier) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp)
+        modifier
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Ban, contentDescription = null, Modifier.padding(end = 7.dp).size(16.dp), tint = color)
-        Text(
-            if (blocked) "Unblock this number" else "Block this number",
-            color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-        )
+        Icon(icon, contentDescription = null, Modifier.padding(end = 7.dp).size(16.dp), tint = color)
+        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

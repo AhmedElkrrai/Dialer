@@ -29,6 +29,7 @@ object Icons {
     val Close = icon("M6 6l12 12M18 6L6 18")
     val Ban = icon("M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0M6 6l12 12")
     val Check = icon("M4 12.5l5 5L20 6.5")
+    val Bell = icon("M6 17V11a6 6 0 0 1 12 0v6l1.5 1.5h-15zM10 21h4")
     val MicOff = icon("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM6 11a6 6 0 0 0 12 0M12 17v4M4 4l16 16")
     val Speaker = icon("M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11")
     val Bluetooth = icon("M7 8l10 8-5 4V4l5 4-10 8")

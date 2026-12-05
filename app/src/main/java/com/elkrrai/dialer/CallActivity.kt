@@ -85,6 +85,7 @@ class CallActivity : ComponentActivity() {
                     heldName = heldName,
                     onCallAgain = { Phone.place(this, it) },
                     onOpenContacts = ::openContacts,
+                    onRemind = ::declineAndRemind,
                 )
             }
         }
@@ -97,6 +98,12 @@ class CallActivity : ComponentActivity() {
             value = number?.let { Contacts.byNumber(this@CallActivity, it)?.name }.orEmpty()
         }
         return name.ifEmpty { number.orEmpty().ifEmpty { "Private number" } }
+    }
+
+    private fun declineAndRemind(number: String, callAt: Long) {
+        // Opened first, while this screen is still in front.
+        startActivity(ReminderActivity.intent(this, number, callAt))
+        CallManager.decline()
     }
 
     private fun openContacts() {

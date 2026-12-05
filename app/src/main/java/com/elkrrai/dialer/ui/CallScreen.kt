@@ -87,6 +87,8 @@ fun CallScreen(
     heldName: String,
     onCallAgain: (String) -> Unit,
     onOpenContacts: () -> Unit,
+    /** Declines the ringing call and asks when to be reminded to return it. */
+    onRemind: (number: String, callAt: Long) -> Unit,
 ) {
     val call = state.call ?: return
     val color by animateColorAsState(
@@ -200,8 +202,14 @@ fun CallScreen(
         }
 
         when {
-            call.phase == Phase.INCOMING ->
+            call.phase == Phase.INCOMING -> {
+                // A hidden number can't be called back.
+                if (noteKey.isNotEmpty()) {
+                    RemindPill { onRemind(call.number, call.startedAt) }
+                    Spacer(Modifier.height(14.dp))
+                }
                 AnswerSlider(onAnswer = CallManager::answer, onDecline = CallManager::decline)
+            }
 
             inCall -> {
                 Controls(state, call, showKeypad, onKeypad = { keypadOpen = !keypadOpen }, onContacts = onOpenContacts)
@@ -426,6 +434,22 @@ private fun DtmfPad() {
             typed += key
             CallManager.playDtmf(key)
         })
+    }
+}
+
+@Composable
+private fun RemindPill(onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(Amber.copy(alpha = 0.12f))
+            .border(1.dp, Amber.copy(alpha = 0.47f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Bell, contentDescription = null, Modifier.padding(end = 8.dp).size(18.dp), tint = Amber)
+        Text("Decline and remind me", color = Amber, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 

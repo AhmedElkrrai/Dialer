@@ -8,6 +8,7 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.DisconnectCause
 import android.telecom.TelecomManager
+import com.elkrrai.dialer.data.Reminders
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,6 +89,7 @@ object CallManager {
         // A call that is already active here was answered before we attached, so don't buzz for it.
         if (call.state == Call.STATE_ACTIVE || call.state == Call.STATE_HOLDING) {
             calls[call]?.connectedAt = connectTime(call)
+            talked(call)
         }
         call.registerCallback(callback)
         onState(call, call.state)
@@ -180,8 +182,14 @@ object CallManager {
         if (state == Call.STATE_ACTIVE && meta.connectedAt == 0L) {
             meta.connectedAt = connectTime(call)
             if (!meta.incoming) service?.vibrateAnswered()
+            talked(call)
         }
         if (state == Call.STATE_SELECT_PHONE_ACCOUNT) selectFirstAccount(call)
+    }
+
+    /** Once you are talking, a reminder to call this person back has done its job. */
+    private fun talked(call: Call) {
+        service?.let { Reminders.talkedTo(it, numberOf(call)) }
     }
 
     private fun connectTime(call: Call): Long =

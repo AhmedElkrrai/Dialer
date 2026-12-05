@@ -4,4 +4,9 @@
     <style name="Theme.Dialer" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
     </style>
+    <!-- Nothing but a bottom sheet over what was already showing. -->
+    <style name="Theme.Dialer.Sheet">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Call-back reminders: set again after a restart, and shown on newer Android. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- To offer the WhatsApp button only when there is a WhatsApp to open. -->
     <queries>
@@ -60,6 +63,31 @@
             android:exported="false"
             android:launchMode="singleInstance"
             android:taskAffinity="" />
+
+        <!-- The reminder notification's Call button. Not exported: it places a call. -->
+        <activity
+            android:name=".ReminderCallActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- "Remind me" after declining a call, over the lock screen too. -->
+        <activity
+            android:name=".ReminderActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Dialer.Sheet" />
+
+        <receiver
+            android:name=".call.ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".call.DialerInCallService"

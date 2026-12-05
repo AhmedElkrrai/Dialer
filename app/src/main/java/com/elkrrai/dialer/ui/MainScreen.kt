@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +68,9 @@ fun MainScreen(
     onMakeDefault: () -> Unit,
     hasOngoingCall: Boolean,
     onReturnToCall: () -> Unit,
+    /** Set when a reminder notification was tapped, to open the list of reminders. */
+    showReminders: Boolean,
+    onRemindersShown: () -> Unit,
 ) {
     Column(
         Modifier
@@ -89,24 +93,35 @@ fun MainScreen(
         var openNumber by rememberSaveable { mutableStateOf<String?>(null) }
         var quietOpen by rememberSaveable { mutableStateOf(false) }
         var blockedOpen by rememberSaveable { mutableStateOf(false) }
+        var remindersOpen by rememberSaveable { mutableStateOf(false) }
         val closePage = {
             contactId = NO_CONTACT
             openNumber = null
             quietOpen = false
             blockedOpen = false
+            remindersOpen = false
+        }
+        LaunchedEffect(showReminders) {
+            if (showReminders) {
+                closePage()
+                remindersOpen = true
+                onRemindersShown()
+            }
         }
         val openContact = { id: Long ->
             openNumber = null
             contactId = id
         }
-        val pageOpen = contactId != NO_CONTACT || openNumber != null || quietOpen || blockedOpen
+        val pageOpen = contactId != NO_CONTACT || openNumber != null || quietOpen || blockedOpen || remindersOpen
         BackHandler(enabled = pageOpen, onBack = closePage)
         // Keeps each tab's search, filter and scroll position while another is shown.
         val tabState = rememberSaveableStateHolder()
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val unsaved = openNumber
-            if (quietOpen) {
+            if (remindersOpen) {
+                RemindersScreen(refreshKey, onBack = closePage, onCall = onCall)
+            } else if (quietOpen) {
                 QuietHoursScreen(onBack = closePage)
             } else if (blockedOpen) {
                 BlockedScreen(refreshKey, onBack = closePage)
@@ -122,6 +137,7 @@ fun MainScreen(
                             onOpenNumber = { openNumber = it },
                             onOpenQuiet = { quietOpen = true },
                             onOpenBlocked = { blockedOpen = true },
+                            onOpenReminders = { remindersOpen = true },
                         )
                         CONTACTS_TAB -> ContactsScreen(refreshKey, onCall, openContact)
                         FAVORITES_TAB -> FavoritesScreen(refreshKey, onCall, openContact)

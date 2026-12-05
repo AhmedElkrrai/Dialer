@@ -3,6 +3,7 @@ package com.elkrrai.dialer
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,12 +18,14 @@ import androidx.compose.runtime.setValue
 import com.elkrrai.dialer.call.CallManager
 import com.elkrrai.dialer.call.Phase
 import com.elkrrai.dialer.call.Phone
+import com.elkrrai.dialer.call.ReminderAlarms
 import com.elkrrai.dialer.data.Avatars
 import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.CallHistory
 import com.elkrrai.dialer.data.Categories
 import com.elkrrai.dialer.data.QuietHours
 import com.elkrrai.dialer.data.RecentCalls
+import com.elkrrai.dialer.data.Reminders
 import com.elkrrai.dialer.ui.DialerTheme
 import com.elkrrai.dialer.ui.KEYPAD_TAB
 import com.elkrrai.dialer.ui.MainScreen
@@ -34,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private var isDefault by mutableStateOf(false)
     private var tab by mutableIntStateOf(RECENTS_TAB)
     private var refreshKey by mutableIntStateOf(0)
+    private var showReminders by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +46,9 @@ class MainActivity : ComponentActivity() {
         Avatars.init(this)
         QuietHours.init(this)
         Blocking.init(this)
+        Reminders.init(this)
+        // Only on a fresh start, so that rotating or coming back doesn't open the list again.
+        if (savedInstanceState == null) showReminders = intent.getBooleanExtra(EXTRA_REMINDERS, false)
         number = savedInstanceState?.getString(KEY_NUMBER) ?: dialledNumber(intent)
         tab = savedInstanceState?.getInt(KEY_TAB) ?: tabFor(intent)
         setContent {
@@ -61,6 +68,8 @@ class MainActivity : ComponentActivity() {
                     onMakeDefault = { askDefault.launch(Phone.requestDefaultIntent(this)) },
                     hasOngoingCall = calls.call?.phase.let { it != null && it != Phase.ENDED },
                     onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
+                    showReminders = showReminders,
+                    onRemindersShown = { showReminders = false },
                 )
             }
         }
@@ -72,6 +81,7 @@ class MainActivity : ComponentActivity() {
         dialledNumber(intent).takeIf { it.isNotEmpty() }?.let { number = it }
         // Reopening from the launcher keeps the tab you were on.
         if (intent.action != Intent.ACTION_MAIN) tab = tabFor(intent)
+        if (intent.getBooleanExtra(EXTRA_REMINDERS, false)) showReminders = true
     }
 
     override fun onResume() {
@@ -79,6 +89,9 @@ class MainActivity : ComponentActivity() {
         isDefault = Phone.isDefault(this)
         refreshKey++
         syncHistory()
+        // Some phones drop alarms when they close an app, so they are set again here.
+        val app = applicationContext
+        thread { ReminderAlarms.restore(app) }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -119,20 +132,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestMissingPermissions() {
-        val missing = listOf(
+        val wanted = mutableListOf(
             Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_PHONE_STATE,
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.WRITE_CONTACTS,
             Manifest.permission.READ_CALL_LOG,
             Manifest.permission.WRITE_CALL_LOG,
-        ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        )
+        // Newer Android shows no reminder without being allowed to.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) wanted += Manifest.permission.POST_NOTIFICATIONS
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 0)
     }
 
     companion object {
         /** Tab to open, used by the in-call Contacts button. */
         const val EXTRA_TAB = "com.elkrrai.dialer.TAB"
+        /** Opens the list of call-back reminders. */
+        const val EXTRA_REMINDERS = "com.elkrrai.dialer.REMINDERS"
         private const val KEY_NUMBER = "number"
         private const val KEY_TAB = "tab"
     }

@@ -71,6 +71,13 @@ These are the design mockups the app was built from, not screenshots. Names and 
 - Optionally block hidden numbers, or every number not in your contacts. These two rules pause for an hour after you call an emergency number.
 - Calls only: texts and other apps are not affected.
 
+**Call-back reminders**
+
+- On a missed or declined call, tap **Remind me** and pick when: in an hour, tonight, tomorrow morning or a time of your own.
+- **Decline and remind me** on the incoming screen declines the call and asks the same.
+- The notification has Call, In 1 hour and Done, and shows your last note for that number, which may be readable on the lock screen.
+- A list shows everything waiting. A reminder clears once you have talked to that person.
+
 **WhatsApp**
 
 - A button on each number of a contact goes straight to the WhatsApp chat.
@@ -91,6 +98,8 @@ The app does not request internet access, so it can't send your contacts or call
 | Read and write call log | Recents and call history |
 | Vibrate | The buzz when a call is answered |
 | Wake lock | Controlling the screen during a call |
+| Run at startup | Setting reminders again after a restart |
+| Notifications (Android 13 and later) | Showing reminders |
 
 ## Get the APK from GitHub Actions
 
@@ -128,7 +137,8 @@ The release build is signed with the debug key, which suits personal use. Use yo
 
 - Not tested across different devices and Android versions.
 - The interface is in English only.
-- There is no export or backup yet. Uninstalling removes the app's own call history, call notes, avatar choices, blocked numbers and quiet hours settings.
+- There is no export or backup yet. Uninstalling removes the app's own call history, call notes, reminders, avatar choices, blocked numbers and quiet hours settings.
 - No conference calls.
+- Reminders can arrive a few minutes late on newer Android versions, and battery savers may delay them.
 
 As your default phone app it handles all your calls, so use it at your own risk.
