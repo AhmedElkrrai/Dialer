@@ -98,7 +98,10 @@ object CallManager {
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             onState(call, state)
-            publish()
+            // A finished call is let go now, not when the system gets round to removing it. Some
+            // phones keep it listed while another call rings, and it would take the screen back
+            // from the call that is really there.
+            if (state == Call.STATE_DISCONNECTED) remove(call) else publish()
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) = publish()
@@ -124,6 +127,7 @@ object CallManager {
 
     fun add(call: Call) {
         handler.removeCallbacks(closeEnded)
+        dropFinished(except = call)
         calls[call] = Meta(
             incoming = call.state == Call.STATE_RINGING,
             startedAt = call.details.creationTimeMillis.takeIf { it > 0 } ?: System.currentTimeMillis(),
@@ -146,6 +150,14 @@ object CallManager {
             return
         }
         showEnded(call, meta)
+    }
+
+    /** Forgets calls that have finished but were never reported as removed. */
+    private fun dropFinished(except: Call? = null) {
+        calls.keys.filter { it !== except && it.state == Call.STATE_DISCONNECTED }.forEach {
+            it.unregisterCallback(callback)
+            calls.remove(it)
+        }
     }
 
     fun audioChanged(audio: CallAudioState) {
@@ -353,6 +365,8 @@ object CallManager {
     }
 
     private fun publish() {
+        // Only once another call is live, so that a call that failed still gets its end screen.
+        if (calls.keys.any { it.state != Call.STATE_DISCONNECTED }) dropFinished()
         val call = primary() ?: return
         val ui = describe(call) ?: return
         val held = heldCall()
