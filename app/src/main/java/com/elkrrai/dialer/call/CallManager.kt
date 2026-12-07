@@ -88,8 +88,8 @@ object CallManager {
     private const val MERGE_FAILURE_MS = 6000L
     private const val EVENT_MERGE_FAILED = "android.telecom.event.CALL_MERGE_FAILED"
 
-    /** How long the screen of an answered call stays, leaving time to reach for the note button. */
-    private const val ENDED_MS = 6000L
+    /** How long the screen of a finished call stays, leaving time to reach for the note button. */
+    private const val ENDED_MS = 3000L
     private const val AFTER_NOTE_MS = 2500L
 
     private val _state = MutableStateFlow(CallsState())
@@ -441,12 +441,13 @@ object CallManager {
             startedAt = meta.startedAt,
         )
         _state.update { CallsState(call = ui, audio = it.audio) }
-        // Failures stay on screen so they can be read and retried.
+        // Every finished call lets go of the screen after the same short wait, unless a note is
+        // being written. Someone who cancelled the call themselves doesn't need the wait.
         when {
             writingNote -> Unit
-            answered -> handler.postDelayed(closeEnded, ENDED_MS)
-            code == DisconnectCause.LOCAL || code == DisconnectCause.CANCELED ->
+            !answered && (code == DisconnectCause.LOCAL || code == DisconnectCause.CANCELED) ->
                 handler.postDelayed(closeEnded, 1200)
+            else -> handler.postDelayed(closeEnded, ENDED_MS)
         }
     }
 

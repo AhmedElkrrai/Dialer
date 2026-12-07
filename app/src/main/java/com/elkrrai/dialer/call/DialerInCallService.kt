@@ -34,8 +34,19 @@ class DialerInCallService : InCallService() {
                 .newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "dialer:proximity")
                 .apply { setReferenceCounted(false) }
         }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        val notifications = getSystemService(NotificationManager::class.java)
+        notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "Ongoing calls", NotificationManager.IMPORTANCE_LOW)
+        )
+        // High importance is what lets a ringing call take over a locked, dark screen. The
+        // phone's own ringer makes the sound, so this channel makes none.
+        notifications.createNotificationChannel(
+            NotificationChannel(INCOMING_CHANNEL, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
         )
     }
 
@@ -149,7 +160,8 @@ class DialerInCallService : InCallService() {
             Phase.HOLDING -> "Call on hold"
             else -> "Ongoing call"
         }
-        val notification = Notification.Builder(this, CHANNEL)
+        val ringing = call.phase == Phase.INCOMING
+        val builder = Notification.Builder(this, if (ringing) INCOMING_CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(title)
             .setContentText(
@@ -158,12 +170,16 @@ class DialerInCallService : InCallService() {
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
-            .build()
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+            .setOnlyAlertOnce(true)
+        // The system opens this over the lock screen and wakes the display. On a phone in
+        // use it shows as a banner instead, with the call screen already open behind it.
+        if (ringing) builder.setFullScreenIntent(open, true)
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, builder.build())
     }
 
     private companion object {
         const val CHANNEL = "calls"
+        const val INCOMING_CHANNEL = "incoming"
         const val NOTIFICATION_ID = 1
     }
 }

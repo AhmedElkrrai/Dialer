@@ -101,6 +101,7 @@ The app does not request internet access, so it can't send your contacts or call
 | Wake lock | Controlling the screen during a call |
 | Run at startup | Setting reminders again after a restart |
 | Notifications (Android 13 and later) | Showing reminders |
+| Full-screen notification | Waking the phone and showing who is calling when it is locked |
 
 ## Get the APK from GitHub Actions
 

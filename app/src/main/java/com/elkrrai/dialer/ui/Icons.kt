@@ -36,6 +36,7 @@ object Icons {
     val Pause = icon("M9 5v14M15 5v14")
     val Keypad = icon("M6 5h.01M12 5h.01M18 5h.01M6 11h.01M12 11h.01M18 11h.01M6 17h.01M12 17h.01M18 17h.01", 3.5f)
     val Backspace = icon("M9 5h12v14H9l-6-7zM12 9l6 6M18 9l-6 6")
+    val Paste = icon("M8 5H5v16h14V5h-3M9 3h6v4H9z")
     val Moon = solidIcon("M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z")
     val Sun: ImageVector =
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

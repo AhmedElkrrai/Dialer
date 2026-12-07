@@ -1,5 +1,7 @@
 package com.elkrrai.dialer.ui
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -141,7 +143,7 @@ fun MainScreen(
                         )
                         CONTACTS_TAB -> ContactsScreen(refreshKey, onCall, openContact)
                         FAVORITES_TAB -> FavoritesScreen(refreshKey, onCall, openContact)
-                        else -> Dialpad(number, onNumberChange, onCall)
+                        else -> Dialpad(number, onNumberChange, onCall, refreshKey)
                     }
                 }
             }
@@ -156,8 +158,17 @@ fun MainScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Dialpad(number: String, onNumberChange: (String) -> Unit, onCall: (String) -> Unit) {
+private fun Dialpad(
+    number: String,
+    onNumberChange: (String) -> Unit,
+    onCall: (String) -> Unit,
+    refreshKey: Int,
+) {
     val context = LocalContext.current
+    // Looked at again whenever the screen resumes, since the copy happens in another app.
+    val copied by produceState<String?>(null, refreshKey, number.isEmpty()) {
+        value = if (number.isEmpty()) clipboardNumber(context) else null
+    }
     val suggestion by produceState<ContactInfo?>(null, number) {
         value = Contacts.suggest(context, number)
     }
@@ -165,6 +176,12 @@ private fun Dialpad(number: String, onNumberChange: (String) -> Unit, onCall: (S
         val keyHeight = if (maxHeight < 540.dp) 50.dp else 64.dp
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth().height(68.dp)) {
+                val paste = copied
+                if (suggestion == null && paste != null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        PasteButton(paste) { onNumberChange(paste) }
+                    }
+                }
                 suggestion?.let { match ->
                     // Tapping only fills the number in. Calling always takes the call button.
                     Row(
@@ -232,6 +249,47 @@ private fun Dialpad(number: String, onNumberChange: (String) -> Unit, onCall: (S
             }
             Spacer(Modifier.weight(1f))
         }
+    }
+}
+
+/** What is on the clipboard if it is only a phone number or digits, tidied up to dial. */
+private fun clipboardNumber(context: Context): String? = runCatching {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    if (!clipboard.hasPrimaryClip()) return@runCatching null
+    val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 } ?: return@runCatching null
+    val text = clip.getItemAt(0).coerceToText(context).toString().trim()
+    // Anything with words in it is not a number, however many digits it holds.
+    if (text.isEmpty() || text.length > 32) return@runCatching null
+    val separators = " -()."
+    val plain = text.all {
+        it.isDigit() || it in "+*#" || it in separators || it.isWhitespace() || it.category == CharCategory.FORMAT
+    }
+    if (!plain) return@runCatching null
+    val out = StringBuilder()
+    for (c in text) {
+        when {
+            // Other scripts' digits become the ones the keypad uses.
+            c.isDigit() -> out.append(Character.digit(c, 10))
+            c == '+' && out.isEmpty() -> out.append(c)
+            c == '*' || c == '#' -> out.append(c)
+        }
+    }
+    out.toString().takeIf { it.count(Char::isDigit) in 3..20 }
+}.getOrNull()
+
+@Composable
+private fun PasteButton(number: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(Cyan.copy(alpha = 0.12f))
+            .border(1.dp, Cyan.copy(alpha = 0.47f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Paste, contentDescription = null, Modifier.padding(end = 8.dp).size(18.dp), tint = Cyan)
+        Text("Paste $number", color = Cyan, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
