@@ -434,7 +434,7 @@ private fun Controls(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 if (hasBluetooth) {
                     Control(
-                        Icons.Bluetooth, "Bluetooth",
+                        Icons.Bluetooth, audio.bluetooth ?: "Bluetooth",
                         audio.route == CallAudioState.ROUTE_BLUETOOTH, CallManager::toggleBluetooth,
                     )
                 }
@@ -457,7 +457,10 @@ private fun Control(icon: ImageVector, label: String, selected: Boolean, onClick
         ) {
             Icon(icon, contentDescription = null, Modifier.size(22.dp), tint = if (selected) Bg else Ink)
         }
-        Text(label, fontSize = 12.sp, color = Color(0xFFC5CAE6), modifier = Modifier.padding(top = 4.dp))
+        Text(
+            label, fontSize = 12.sp, color = Color(0xFFC5CAE6), textAlign = TextAlign.Center,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }
 

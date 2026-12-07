@@ -2,6 +2,10 @@
 
 package com.elkrrai.dialer.call
 
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +48,8 @@ data class AudioUi(
     val muted: Boolean = false,
     val route: Int = CallAudioState.ROUTE_EARPIECE,
     val supported: Int = CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER,
+    /** Name of the connected Bluetooth device, when the phone says. */
+    val bluetooth: String? = null,
 )
 
 data class CallsState(
@@ -161,9 +167,51 @@ object CallManager {
     }
 
     fun audioChanged(audio: CallAudioState) {
-        _state.update { it.copy(audio = AudioUi(audio.isMuted, audio.route, audio.supportedRouteMask)) }
+        val hasBluetooth = audio.supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH != 0
+        _state.update {
+            // The name is kept while Bluetooth stays, so the label doesn't flicker back.
+            val name = if (hasBluetooth) it.audio.bluetooth else null
+            it.copy(audio = AudioUi(audio.isMuted, audio.route, audio.supportedRouteMask, name))
+        }
+        if (hasBluetooth) findBluetoothName(audio)
         service?.updateProximityLock()
     }
+
+    private fun setBluetoothName(name: String?) {
+        if (name != null && name != _state.value.audio.bluetooth) {
+            _state.update { it.copy(audio = it.audio.copy(bluetooth = name)) }
+        }
+    }
+
+    /** Newer phones name the device in the audio state. Older ones are asked for it. */
+    @Suppress("DEPRECATION", "MissingPermission")
+    private fun findBluetoothName(audio: CallAudioState) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val device = runCatching { audio.activeBluetoothDevice ?: audio.supportedBluetoothDevices.firstOrNull() }
+                .getOrNull()
+            val name = device?.let(::nameOf)
+            if (name != null) return setBluetoothName(name)
+        }
+        val context = service ?: return
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return
+        runCatching {
+            adapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    val name = runCatching { proxy.connectedDevices.firstOrNull()?.let(::nameOf) }.getOrNull()
+                    adapter.closeProfileProxy(profile, proxy)
+                    setBluetoothName(name)
+                }
+
+                override fun onServiceDisconnected(profile: Int) = Unit
+            }, BluetoothProfile.HEADSET)
+        }
+    }
+
+    /** The name the owner gave the device, or null if the phone won't say (no permission). */
+    @Suppress("MissingPermission")
+    private fun nameOf(device: BluetoothDevice): String? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) device.alias else device.name
+    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
     fun answer() {
         primary()?.answer(android.telecom.VideoProfile.STATE_AUDIO_ONLY)

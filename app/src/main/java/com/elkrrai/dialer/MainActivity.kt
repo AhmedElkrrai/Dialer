@@ -142,6 +142,8 @@ class MainActivity : ComponentActivity() {
         )
         // Newer Android shows no reminder without being allowed to.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) wanted += Manifest.permission.POST_NOTIFICATIONS
+        // Newer Android only tells an app the name of a Bluetooth headset if allowed to.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wanted += Manifest.permission.BLUETOOTH_CONNECT
         val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 0)
     }
