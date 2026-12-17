@@ -22,6 +22,7 @@ import com.elkrrai.dialer.call.ReminderAlarms
 import com.elkrrai.dialer.data.Avatars
 import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.CallHistory
+import com.elkrrai.dialer.data.CallOutcomes
 import com.elkrrai.dialer.data.Categories
 import com.elkrrai.dialer.data.QuietHours
 import com.elkrrai.dialer.data.RecentCalls
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
         QuietHours.init(this)
         Blocking.init(this)
         Reminders.init(this)
+        CallOutcomes.init(this)
         // Only on a fresh start, so that rotating or coming back doesn't open the list again.
         if (savedInstanceState == null) showReminders = intent.getBooleanExtra(EXTRA_REMINDERS, false)
         number = savedInstanceState?.getString(KEY_NUMBER) ?: dialledNumber(intent)

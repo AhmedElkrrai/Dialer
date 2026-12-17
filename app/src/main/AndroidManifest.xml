@@ -20,10 +20,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- To offer the WhatsApp button only when there is a WhatsApp to open. -->
+    <!-- To offer the WhatsApp button only when there is a WhatsApp to open, and to find Truecaller. -->
     <queries>
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.truecaller" />
     </queries>
 
     <application

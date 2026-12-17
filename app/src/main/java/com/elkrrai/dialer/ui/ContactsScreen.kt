@@ -1,5 +1,9 @@
 package com.elkrrai.dialer.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.TextUnit
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
@@ -324,7 +328,7 @@ private fun ContactRow(
             if (open) {
                 val single = contact.numbers.singleOrNull()
                 if (single != null) {
-                    Text(single.number, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 66.dp))
+                    CopyableNumber(single.number, Modifier.padding(start = 60.dp))
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Action("Call", Icons.Phone, { onCall(single.number) }, Modifier.weight(1.4f), primary = true)
                         Action("Text", Icons.Message, { sendText(context, single.number) }, Modifier.weight(1f))
@@ -367,13 +371,44 @@ fun NumberLine(phone: PhoneNumber, onContactPage: Boolean = false, onCall: (Stri
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(start = 6.dp)) {
-            Text(if (onContactPage) homeForm(phone.number) else phone.number, fontSize = 15.sp)
-            if (detail.isNotEmpty()) Text(detail, color = Dim, fontSize = 12.sp)
+        Column(Modifier.weight(1f)) {
+            CopyableNumber(
+                phone.number, shown = if (onContactPage) homeForm(phone.number) else phone.number,
+                color = Ink, size = 15.sp,
+            )
+            if (detail.isNotEmpty()) Text(detail, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
         }
         if (onContactPage) WhatsAppSquare(phone.number)
         IconSquare(Icons.Message, "Text ${phone.number}") { sendText(context, phone.number) }
         IconSquare(Icons.Phone, "Call ${phone.number}", selected = true) { onCall(phone.number) }
+    }
+}
+
+/** A number that is copied by tapping it, in the form it is dialled at home. */
+@Composable
+fun CopyableNumber(
+    number: String,
+    modifier: Modifier = Modifier,
+    shown: String = number,
+    color: Color = Dim,
+    size: TextUnit = 13.sp,
+) {
+    val context = LocalContext.current
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClickLabel = "Copy number") {
+                val copy = homeForm(number).filter { it.isDigit() || it in "+*#" }
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("Phone number", copy)) }
+                    .onSuccess { Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(context, "Couldn't copy the number", Toast.LENGTH_SHORT).show() }
+            }
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(shown, color = color, fontSize = size, modifier = Modifier.weight(1f, fill = false))
+        Icon(Icons.Copy, contentDescription = null, Modifier.padding(start = 6.dp).size(14.dp), tint = Dim)
     }
 }
 

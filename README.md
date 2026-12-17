@@ -84,13 +84,18 @@ These are the design mockups the app was built from, not screenshots. Names and 
 - A button on each number of a contact goes straight to the WhatsApp chat.
 - Local numbers get the SIM's country code. The button appears only if WhatsApp is installed.
 
+**Unknown numbers**
+
+- A "Look up in Truecaller" button appears on numbers that aren't in your contacts, in Recents and on the number's page.
+- Truecaller can't be opened on a number from outside, so the number is copied and the app opens, ready for you to paste it into its search. Without the app, Truecaller's website opens instead.
+
 **Avatars**
 
 - 61 cartoon avatars. Each contact starts with a random young man, and you can change it by tapping the picture on the contact page.
 
 ## Privacy
 
-The app does not request internet access, so it can't send your contacts or calls anywhere by itself. The WhatsApp button passes the number you tap to WhatsApp. Backup is turned off.
+The app does not request internet access, so it can't send your contacts or calls anywhere by itself. The WhatsApp button passes the number you tap to WhatsApp. The look-up button passes the number to Truecaller, or its website, only when you tap it. Backup is turned off.
 
 | Permission | Used for |
 |---|---|

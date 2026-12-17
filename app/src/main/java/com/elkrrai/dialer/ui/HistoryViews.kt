@@ -45,10 +45,12 @@ import androidx.compose.ui.unit.sp
 import com.elkrrai.dialer.data.Avatars
 import com.elkrrai.dialer.data.Blocking
 import com.elkrrai.dialer.data.CallHistory
+import com.elkrrai.dialer.data.CallOutcomes
 import com.elkrrai.dialer.data.CallStats
 import com.elkrrai.dialer.data.ContactBook
 import com.elkrrai.dialer.data.HistoryCall
 import com.elkrrai.dialer.data.Note
+import com.elkrrai.dialer.data.Outcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -227,6 +229,15 @@ fun NumberPage(
                 }, Modifier.weight(1.5f))
             }
         }
+        if (canLookUp(number)) {
+            item(key = "lookup") {
+                Action(
+                    if (truecallerInstalled(context)) "Look up in Truecaller" else "Look up online",
+                    Icons.Search, { lookUpNumber(context, number) },
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
+        }
         historyItems(
             calls, period, { period = it }, detailed = false, showNumber = false,
             notes = notes,
@@ -387,9 +398,13 @@ private fun MonthChart(calls: List<HistoryCall>) {
 private fun HistoryLine(call: HistoryCall, showNumber: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
     val rejected by Blocking.log.collectAsState()
+    val outcomes by CallOutcomes.log.collectAsState()
+    val outcome = CallOutcomes.find(outcomes, call.number, call.date)
     val (label, color) = when {
         !call.outgoing && Blocking.wasRejected(rejected, call.number, call.date) -> "Blocked" to Red
-        call.outgoing && call.durationSec == 0L -> "No answer" to Cyan
+        call.outgoing && call.durationSec == 0L ->
+            (outcome?.let { "Outgoing, ${it.word}" } ?: "No answer") to Cyan
+        call.type == Calls.MISSED_TYPE && outcome == Outcome.BUSY -> "Incoming, busy" to Amber
         call.outgoing -> "Outgoing" to Cyan
         call.incoming -> "Incoming" to Green
         call.type == Calls.REJECTED_TYPE -> "Declined" to Red

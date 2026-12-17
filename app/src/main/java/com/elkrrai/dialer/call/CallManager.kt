@@ -13,6 +13,8 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.DisconnectCause
 import android.telecom.TelecomManager
+import com.elkrrai.dialer.data.CallOutcomes
+import com.elkrrai.dialer.data.Outcome
 import com.elkrrai.dialer.data.Reminders
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,7 +73,7 @@ data class CallsState(
 
 /** Single source of truth for calls. All Telecom callbacks arrive on the main thread. */
 object CallManager {
-    private class Meta(val incoming: Boolean, val startedAt: Long) {
+    private class Meta(val incoming: Boolean, val startedAt: Long, val busy: Boolean) {
         var connectedAt = 0L
     }
 
@@ -97,6 +99,7 @@ object CallManager {
     /** How long the screen of a finished call stays, leaving time to reach for the note button. */
     private const val ENDED_MS = 3000L
     private const val AFTER_NOTE_MS = 2500L
+    private const val DECLINED_WITHIN_MS = 20_000L
 
     private val _state = MutableStateFlow(CallsState())
     val state: StateFlow<CallsState> = _state.asStateFlow()
@@ -137,6 +140,8 @@ object CallManager {
         calls[call] = Meta(
             incoming = call.state == Call.STATE_RINGING,
             startedAt = call.details.creationTimeMillis.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            // Another call was going on when this one came in.
+            busy = calls.keys.any { it !== call && it.state != Call.STATE_DISCONNECTED },
         )
         // A call that is already active here was answered before we attached, so don't buzz for it.
         if (call.state == Call.STATE_ACTIVE || call.state == Call.STATE_HOLDING) {
@@ -151,11 +156,33 @@ object CallManager {
     fun remove(call: Call) {
         call.unregisterCallback(callback)
         val meta = calls.remove(call) ?: return
+        noteOutcome(call, meta)
         if (calls.isNotEmpty()) {
             publish()
             return
         }
         showEnded(call, meta)
+    }
+
+    /** Keeps why a call nobody answered ended, for Recents to say. */
+    private fun noteOutcome(call: Call, meta: Meta) {
+        if (meta.connectedAt > 0 || isConference(call)) return
+        val code = call.details.disconnectCause?.code ?: DisconnectCause.UNKNOWN
+        val found: Outcome? = if (meta.incoming) {
+            Outcome.BUSY.takeIf { meta.busy }
+        } else when {
+            code == DisconnectCause.BUSY -> Outcome.BUSY
+            code == DisconnectCause.REJECTED -> Outcome.DECLINED
+            code == DisconnectCause.LOCAL || code == DisconnectCause.CANCELED -> Outcome.CANCELLED
+            code == DisconnectCause.ERROR -> Outcome.FAILED
+            // A phone left to ring goes on far longer than this, so an earlier end came from the other side.
+            code == DisconnectCause.REMOTE && System.currentTimeMillis() - meta.startedAt < DECLINED_WITHIN_MS ->
+                Outcome.DECLINED
+            else -> null
+        }
+        val outcome = found ?: return
+        val context = service?.applicationContext ?: return
+        CallOutcomes.record(context, numberOf(call), meta.startedAt, outcome)
     }
 
     /** Forgets calls that have finished but were never reported as removed. */

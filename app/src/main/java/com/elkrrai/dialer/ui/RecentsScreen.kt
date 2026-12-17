@@ -53,6 +53,8 @@ import com.elkrrai.dialer.data.Category
 import com.elkrrai.dialer.data.Contact
 import com.elkrrai.dialer.data.ContactBook
 import com.elkrrai.dialer.data.QuietHours
+import com.elkrrai.dialer.data.CallOutcomes
+import com.elkrrai.dialer.data.Outcome
 import com.elkrrai.dialer.data.ScreenedCall
 import com.elkrrai.dialer.data.Search
 import com.elkrrai.dialer.data.RecentCall
@@ -86,6 +88,7 @@ fun RecentsScreen(
     val context = LocalContext.current
     val quiet = rememberQuietWindow()
     val screened by QuietHours.log.collectAsState()
+    val outcomes by CallOutcomes.log.collectAsState()
     val blocking by Blocking.settings.collectAsState()
     // The number waiting for the user to confirm that it should be blocked.
     var toBlock by rememberSaveable { mutableStateOf<String?>(null) }
@@ -217,6 +220,7 @@ fun RecentsScreen(
                         CallRow(
                             call = call,
                             screened = QuietHours.find(screened, call.number, call.time),
+                            outcome = CallOutcomes.find(outcomes, call.number, call.time),
                             contact = contact,
                             category = contact?.let { found -> categories.firstOrNull { it.holds(found.groups) } },
                             open = openId == call.id,
@@ -269,6 +273,8 @@ fun RecentsScreen(
 private fun CallRow(
     call: RecentCall,
     screened: ScreenedCall?,
+    /** Why this call went unanswered, when the phone said. */
+    outcome: Outcome?,
     contact: Contact?,
     category: Category?,
     open: Boolean,
@@ -324,7 +330,7 @@ private fun CallRow(
                         fontWeight = if (call.unseen > 0) FontWeight.Bold else FontWeight.SemiBold,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        KindLine(call, screened)
+                        KindLine(call, screened, outcome)
                         if (marked && reminder != null) {
                             Icon(Icons.Bell, contentDescription = "Reminder", Modifier.padding(start = 8.dp, end = 3.dp).size(12.dp), tint = Amber)
                             Text(shortWhen(context, reminder.dueAt), color = Amber, fontSize = 12.sp, maxLines = 1)
@@ -335,13 +341,21 @@ private fun CallRow(
             }
             if (open) {
                 if (name != call.number && callable) {
-                    Text(call.number, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 66.dp))
+                    CopyableNumber(call.number, Modifier.padding(start = 60.dp))
                 }
                 if (callable) {
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Action("Call", Icons.Phone, onCall, Modifier.weight(1.4f), primary = true)
                         Action("Text", Icons.Message, onText, Modifier.weight(1f))
                         Action("Info", Icons.User, onInfo, Modifier.weight(1f))
+                    }
+                    // Someone not in the contacts may be worth asking Truecaller about.
+                    if (contact == null && canLookUp(call.number)) {
+                        QuietLink(
+                            if (truecallerInstalled(context)) "Look up in Truecaller" else "Look up online",
+                            Icons.Search, Cyan, { lookUpNumber(context, call.number) },
+                            Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
                     }
                     val missed = call.kind == CallKind.MISSED || call.kind == CallKind.DECLINED
                     val onBlockLink = if (blocked) onUnblock else onBlock
@@ -387,10 +401,12 @@ private fun QuietLink(label: String, icon: ImageVector, color: Color, onClick: (
 }
 
 @Composable
-private fun KindLine(call: RecentCall, screened: ScreenedCall?) {
+private fun KindLine(call: RecentCall, screened: ScreenedCall?, outcome: Outcome?) {
     // Held back by quiet hours, and nobody picked it up some other way.
     val silenced = screened != null && screened.reason.isEmpty() && call.kind == CallKind.MISSED
-    val (label, color) = if (silenced) "Silenced" to Moon else when (call.kind) {
+    // It came in while the phone was already in a call, and went unanswered.
+    val busy = outcome == Outcome.BUSY && call.kind == CallKind.MISSED && call.count == 1 && !silenced
+    val (label, color) = if (silenced) "Silenced" to Moon else if (busy) "Incoming" to Amber else when (call.kind) {
         CallKind.INCOMING -> "Incoming" to Green
         CallKind.OUTGOING -> "Outgoing" to Cyan
         CallKind.MISSED -> "Missed" to Red
@@ -401,7 +417,8 @@ private fun KindLine(call: RecentCall, screened: ScreenedCall?) {
     val detail = when {
         screened != null && screened.reason.isNotEmpty() -> " · rang as ${screened.reason}"
         call.count > 1 -> " (${call.count})"
-        call.kind == CallKind.OUTGOING && call.durationSec == 0L -> ", no answer"
+        busy -> ", busy"
+        call.kind == CallKind.OUTGOING && call.durationSec == 0L -> ", ${outcome?.word ?: "no answer"}"
         call.durationSec >= 60 -> ", ${call.durationSec / 60} min"
         call.durationSec > 0 -> ", ${call.durationSec} sec"
         else -> ""
