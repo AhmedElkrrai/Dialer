@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.elkrrai.dialer.data.CallHistory
 import com.elkrrai.dialer.data.Categories
 import com.elkrrai.dialer.data.Category
 import com.elkrrai.dialer.data.Contact
@@ -96,6 +97,7 @@ fun rememberContactBook(refreshKey: Int): BookState {
 }
 
 private const val ALL = "All"
+private const val MOST_CALLED = "MOST CALLED"
 
 @Composable
 fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Long) -> Unit) {
@@ -123,7 +125,19 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
     // A renamed or removed category leaves its chip behind; fall back to everyone.
     val activeFilter = filter.takeIf { f -> categories.any { it.name == f } } ?: ALL
     val inFilter = contacts.filter { activeFilter == ALL || activeFilter.lowercase() in it.groups }
-    val shown = inFilter.filter { it.matches(query) }
+    val history by CallHistory.version.collectAsState()
+    val numberCounts by produceState(CallHistory.cachedCallCounts, refreshKey, history) {
+        value = CallHistory.callCounts(context)
+    }
+    val calls = remember(contacts, numberCounts) {
+        contacts.associate { contact ->
+            val keys = contact.numbers.map { ContactBook.numberKey(it.number) }.distinct()
+            contact.id to keys.sumOf { numberCounts?.get(it) ?: 0 }
+        }
+    }
+    // Most called first. The sort is stable, so equal counts stay in the book's alphabetical order.
+    val shown = inFilter.filter { it.matches(query) }.sortedByDescending { calls[it.id] ?: 0 }
+    fun sectionOf(contact: Contact) = if ((calls[contact.id] ?: 0) > 0) MOST_CALLED else contact.section
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -163,6 +177,8 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
         Row(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 book is BookState.NoAccess -> Hint("Allow the Contacts permission to see your contacts.")
+                // Drawn only once the order is known, or the list would open scrolled away from the top.
+                numberCounts == null -> Unit
                 book is BookState.Loaded && shown.isEmpty() ->
                     Hint(if (query.isEmpty()) "No contacts here yet." else "No matches.")
 
@@ -171,13 +187,14 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
                     // Position of each letter heading, counting the headings themselves.
                     val headings = LinkedHashMap<String, Int>()
                     shown.forEachIndexed { index, contact ->
-                        if (contact.section !in headings) headings[contact.section] = index + headings.size
+                        val heading = sectionOf(contact)
+                        if (heading !in headings) headings[heading] = index + headings.size
                     }
                     LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState) {
                         var section = ""
                         shown.forEach { contact ->
-                            if (contact.section != section) {
-                                section = contact.section
+                            if (sectionOf(contact) != section) {
+                                section = sectionOf(contact)
                                 val heading = section
                                 item(key = "section-$heading") {
                                     Text(
@@ -219,7 +236,7 @@ fun ContactsScreen(refreshKey: Int, onCall: (String) -> Unit, onOpenContact: (Lo
                             }
                         }
                     }
-                    LetterRail(headings.keys.toList()) { letter ->
+                    LetterRail(headings.keys.filter { it != MOST_CALLED }) { letter ->
                         headings[letter]?.let { scope.launch { listState.scrollToItem(it) } }
                     }
                 }

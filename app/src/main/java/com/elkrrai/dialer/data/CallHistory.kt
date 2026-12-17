@@ -130,6 +130,28 @@ object CallHistory {
         }
     }
 
+    /** The last counts read, so a list sorted by them can be drawn at once. */
+    @Volatile
+    var cachedCallCounts: Map<String, Int>? = null
+        private set
+
+    /** How many times each number has been called from this phone, by number key. */
+    suspend fun callCounts(context: Context): Map<String, Int> = withContext(Dispatchers.IO) {
+        val counts = HashMap<String, Int>()
+        runCatching {
+            open(context).query(
+                TABLE,
+                arrayOf("number_key", "COUNT(*)"),
+                "type = ? AND number_key != ''",
+                arrayOf(Calls.OUTGOING_TYPE.toString()),
+                "number_key", null, null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) counts[cursor.getString(0)] = cursor.getInt(1)
+            }
+        }
+        counts.also { cachedCallCounts = it }
+    }
+
     /** Every stored call with any of these numbers, newest first. */
     suspend fun load(context: Context, numbers: List<String>): List<HistoryCall> = withContext(Dispatchers.IO) {
         val keys = numbers.map { ContactBook.numberKey(it) }.filter { it.isNotEmpty() }.distinct()
