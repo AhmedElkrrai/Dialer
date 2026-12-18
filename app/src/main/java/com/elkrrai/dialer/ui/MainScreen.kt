@@ -1,5 +1,14 @@
 package com.elkrrai.dialer.ui
 
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.awaitCancellation
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -156,7 +165,7 @@ fun MainScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun Dialpad(
     number: String,
@@ -172,6 +181,22 @@ private fun Dialpad(
     val suggestion by produceState<ContactInfo?>(null, number) {
         value = Contacts.suggest(context, number)
     }
+    // The number with its cursor. A tap in the number moves the cursor, and the keys work there.
+    var field by remember { mutableStateOf(TextFieldValue(number, TextRange(number.length))) }
+    // Changed from outside, by Paste or a suggestion say: the cursor goes to the end.
+    if (field.text != number) field = TextFieldValue(number, TextRange(number.length))
+    fun edit(from: Int, to: Int, insert: String) {
+        val text = field.text.replaceRange(from, to, insert)
+        field = TextFieldValue(text, TextRange(from + insert.length))
+        onNumberChange(text)
+    }
+    fun type(key: Char) = edit(field.selection.min, field.selection.max, key.toString())
+    fun delete() {
+        val selection = field.selection
+        if (!selection.collapsed) edit(selection.min, selection.max, "")
+        else if (selection.min > 0) edit(selection.min - 1, selection.min, "")
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val keyHeight = if (maxHeight < 540.dp) 50.dp else 64.dp
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -203,14 +228,29 @@ private fun Dialpad(
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.size(48.dp))
-                Text(
-                    number.takeLast(18),
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Light,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
+                // The field takes a cursor and the copy and paste menu, but the keypad below
+                // does the typing, so the phone's own keyboard is kept away.
+                InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                    BasicTextField(
+                        value = field,
+                        onValueChange = { changed ->
+                            // Anything pasted in is cut down to what can be dialled.
+                            val text = dialable(changed.text)
+                            field = if (text == changed.text) changed
+                            else TextFieldValue(text, TextRange(dialable(changed.text.take(changed.selection.max)).length))
+                            if (text != number) onNumberChange(text)
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = Ink,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Light,
+                            textAlign = TextAlign.Center,
+                        ),
+                        cursorBrush = SolidColor(Cyan),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     if (number.isNotEmpty()) {
                         Icon(
@@ -221,7 +261,7 @@ private fun Dialpad(
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .combinedClickable(
-                                    onClick = { onNumberChange(number.dropLast(1)) },
+                                    onClick = { delete() },
                                     onLongClick = { onNumberChange("") },
                                 )
                                 .padding(12.dp),
@@ -231,9 +271,9 @@ private fun Dialpad(
             }
             Spacer(Modifier.height(10.dp))
             KeyGrid(
-                onKey = { onNumberChange(number + it) },
+                onKey = { type(it) },
                 keyHeight = keyHeight,
-                onZeroLongPress = { onNumberChange("$number+") },
+                onZeroLongPress = { type('+') },
             )
             Spacer(Modifier.height(12.dp))
             Box(
@@ -276,6 +316,13 @@ private fun clipboardNumber(context: Context): String? = runCatching {
     }
     out.toString().takeIf { it.count(Char::isDigit) in 3..20 }
 }.getOrNull()
+
+/** Only what a phone can dial, with other scripts' digits turned into the keypad's. */
+private fun dialable(text: String): String = buildString {
+    for (c in text) {
+        if (c.isDigit()) append(Character.digit(c, 10)) else if (c in "+*#") append(c)
+    }
+}
 
 @Composable
 private fun PasteButton(number: String, onClick: () -> Unit) {
